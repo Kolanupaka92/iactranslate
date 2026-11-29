@@ -4,10 +4,20 @@
 # that attaches to a VM. That is exactly the shape the plan carries, so unlike
 # Nutanix these rules are generated for real, not recorded as intent.
 #
-# The datacenter-level firewall must be enabled for any of this to take
-# effect (Datacenter -> Firewall -> Options -> Firewall: yes). It is off by
-# default on a fresh install, and a security group on a VM whose datacenter
-# firewall is off is silently inert.
+# A Proxmox firewall rule takes effect only when the firewall is on for the
+# datacenter and for the VM. Both are off on a fresh install, and the rules
+# were inert: seen for real (ADR 0112). The VM switch is in compute.tf; this is
+# the datacenter's. Its input policy is ACCEPT so the hosts' own management
+# access is unchanged: VMs get their own DROP policy. Set
+# manage_datacenter_firewall = false where the datacenter firewall is managed
+# elsewhere, and turn it on there.
+resource "proxmox_virtual_environment_cluster_firewall" "main" {
+  count         = var.manage_datacenter_firewall ? 1 : 0
+  enabled       = true
+  input_policy  = "ACCEPT"
+  output_policy = "ACCEPT"
+}
+
 {% for sg in network.security_groups %}
 resource "proxmox_virtual_environment_cluster_firewall_security_group" "{{ sg.resource_name }}" {
   name    = "{{ project_slug }}-{{ sg.name }}"

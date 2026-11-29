@@ -26,8 +26,8 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28–29 Nov 2026 (ADR 0103–0105) |
 | [MOP-DO-TF](#mop-do-tf--digitalocean-with-terraform) | DigitalOcean | Terraform / OpenTofu | Yes, 29 Nov 2026 (ADR 0107) |
 | [MOP-NTNX-TF](#mop-ntnx-tf--nutanix-ahv-with-terraform) | Nutanix AHV | Terraform / OpenTofu | No |
-| [MOP-PVE-TF](#mop-pve-tf--proxmox-ve-with-terraform) | Proxmox VE | Terraform / OpenTofu | No |
-| [MOP-K8S](#mop-k8s--kubernetes-with-kubevirt) | Kubernetes (KubeVirt) | kubectl | No |
+| [MOP-PVE-TF](#mop-pve-tf--proxmox-ve-with-terraform) | Proxmox VE | Terraform / OpenTofu | Yes, 29 Nov 2026 (ADR 0112) |
+| [MOP-K8S](#mop-k8s--kubernetes-with-kubevirt) | Kubernetes (KubeVirt) | kubectl | Yes, 29 Nov 2026 (ADR 0112) |
 
 Before any of them, the inventory itself: [MOP-RVTOOLS](#mop-rvtools--check-an-rvtools-export-before-using-it),
 run for real on four real exports, 28 Nov 2026 (ADR 0102). Azure Migrate, Google Migration Center,
@@ -294,18 +294,21 @@ These apply to every MOP below.
 
 ## MOP-PVE-TF — Proxmox VE with Terraform
 
-**Run for real:** no.
+**Run for real:** yes, on Proxmox VE 8.4 (bpg/proxmox 0.124), 29 Nov 2026: three VMs cloned from a template, with firewall groups (ADR 0112).
 
 1. Create an API token (Datacenter → Permissions → API Tokens) and supply it from the environment: `export TF_VAR_proxmox_api_token='user@realm!id=secret'`.
-2. Set `proxmox_endpoint`, `node_name`, `datastore_id` and `bridge` in `terraform.tfvars`.
-3. Proxmox is the one target with static addresses: check the plan's addresses are free on your VLAN.
-4. `terraform init`, `plan -out`, read, `apply`; `terraform destroy`.
+2. Set `proxmox_endpoint`, `node_name` (the node's hostname), `datastore_id` and `bridge` in `terraform.tfvars`. The bridge must be VLAN-aware, with a gateway on each planned VLAN (`vlan_id_*` variables).
+3. **A template per OS** (`template_*` variables, VM ids), with cloud-init and the QEMU guest agent: the apply waits for the agent, about 8 minutes a VM on nested hardware.
+4. Proxmox is the one target with static addresses: check the plan's addresses are free on your VLAN. With no DNS in the plan, cloud-init gives the VMs the host's DNS servers.
+5. `terraform init`, `plan -out`, read, `apply`. Plan again: "No changes".
+6. **The firewall is turned on** for each VM (input DROP, only its group's ports in) and for the datacenter (input ACCEPT, so the hosts' own access is unchanged; `manage_datacenter_firewall = false` if it is managed elsewhere) ([KI-117](known-issues.md#ki-117)). Check from the host: an allowed port answers, SSH and ping do not.
+7. `terraform destroy`. It leaves the datacenter firewall on, by design.
 
 ## MOP-K8S — Kubernetes with KubeVirt
 
-**Run for real:** no.
+**Run for real:** yes, on k3s 1.37 with KubeVirt v1.10.0 and CDI v1.66.1, 29 Nov 2026: three VMs, two services, two network policies (ADR 0112).
 
-1. The cluster needs KubeVirt installed and a storage class for the disks.
+1. The cluster needs KubeVirt and CDI installed (`kubectl apply --server-side`: KubeVirt's resource definition is too large for a client-side apply) and a storage class for the disks.
 2. `kubectl apply --dry-run=server -f .` and read it.
-3. `kubectl apply -f .`; `kubectl get vmi -A` to watch machines start.
+3. `kubectl apply -f .`; `kubectl get vm,vmi,dv -A`: every VM `Running`, every DataVolume `Succeeded`. The root disks are blank: import the migrated disk images into them (CDI), the cluster does not create an OS.
 4. `kubectl delete -f .`; check the persistent volume claims are gone if you don't want the data.

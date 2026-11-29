@@ -36,6 +36,12 @@ variable "datastore_id" {
   default     = "local-lvm"
 }
 
+variable "manage_datacenter_firewall" {
+  description = "Turn the datacenter firewall on (input policy ACCEPT: host access unchanged). False if it is managed elsewhere; it must be on for any VM rule to apply."
+  type        = bool
+  default     = true
+}
+
 variable "bridge" {
   description = "Linux bridge VMs attach to. VLAN tags per subnet are set on each network device."
   type        = string

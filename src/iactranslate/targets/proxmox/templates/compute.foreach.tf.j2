@@ -114,3 +114,15 @@ resource "proxmox_virtual_environment_firewall_rules" "vm" {
     security_group = each.value.sg
   }
 }
+
+# The firewall is off on a new VM, and the rules above are inert until it is
+# on (ADR 0112). Everything not let in by its security group is dropped.
+resource "proxmox_virtual_environment_firewall_options" "vm" {
+  for_each = local.vms
+
+  node_name     = var.node_name
+  vm_id         = proxmox_virtual_environment_vm.vm[each.key].vm_id
+  enabled       = true
+  input_policy  = "DROP"
+  output_policy = "ACCEPT"
+}

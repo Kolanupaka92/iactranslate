@@ -215,10 +215,11 @@ def _root_and_extra(vm: NormalizedVM, image_min_gib: int) -> Tuple[int, List[int
     if not disks:
         return floor, [], f"No disk in the inventory: a {floor} GiB boot disk is assumed."
     if disks[0] < image_min_gib:
-        return floor, disks[1:], (
-            f"Boot disk raised from {disks[0]} to {floor} GiB: this image needs at least "
-            f"{image_min_gib} GiB here."
-        )
+        # Name the rule that set the size: it said "the image needs 10 GiB" for
+        # a disk raised to the tool's 30 (ADR 0112).
+        why = (f"this image needs at least {image_min_gib} GiB here" if floor == image_min_gib else
+               f"the smallest this tool plans (the image needs at least {image_min_gib} GiB)")
+        return floor, disks[1:], f"Boot disk raised from {disks[0]} to {floor} GiB: {why}."
     if disks[0] < floor:
         return floor, disks[1:], (
             f"Boot disk raised from {disks[0]} to {floor} GiB, the smallest this tool plans."

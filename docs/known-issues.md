@@ -92,6 +92,9 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-114](#ki-114) | Oracle Linux migrated as Ubuntu or Amazon Linux, and flagged as Oracle Database | Fixed |
 | [KI-115](#ki-115) | A machine name became a link in the generated README | Fixed |
 | [KI-116](#ki-116) | A zip bomb or a fake .xlsx was opened | Fixed |
+| [KI-117](#ki-117) | Proxmox: firewall rules created but not enforced | Fixed |
+| [KI-118](#ki-118) | Proxmox, Nutanix: small VMs planned at 4 GiB | Fixed |
+| [KI-119](#ki-119) | KubeVirt: spec.running is deprecated | Fixed |
 
 ---
 
@@ -563,6 +566,31 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** an `.xlsx` expanding 1,000 times was read into memory; a file that only claimed to be one ended in a traceback.
 - **Fix:** before anything opens it, an `.xlsx` must be a zip that expands at most 100 times per part, 512 MB in all, in at most 10,000 parts. Four real RVTools exports expanded 10 to 12 times, to 63 MB at most.
 - **Status:** Fixed (ADR 0108). Seen 29 Nov 2026.
+
+## Proxmox VE and KubeVirt
+
+### KI-117
+**Proxmox: firewall rules created but not enforced.**
+
+- **Symptom:** the generated security groups and VM rules exist, `pve-firewall status` says `disabled/running`, and a web VM answers SSH and ping although its group allows only 80 and 443.
+- **Cause:** a Proxmox rule applies only when the firewall is on for the datacenter and for the VM, both off on a fresh install. The generated code turned on neither; the README asked for the datacenter switch by hand and never mentioned the VM's.
+- **Fix:** every VM gets its firewall on with input policy DROP, and the datacenter firewall is turned on with input policy ACCEPT, so the hosts' own access is unchanged (`manage_datacenter_firewall = false` where it is managed elsewhere). Proven live: SSH and ping blocked, port 80 open, the host's API still answering, added in place.
+- **Status:** Fixed (ADR 0112). Seen 29 Nov 2026.
+
+### KI-118
+**Proxmox, Nutanix: small VMs planned at 4 GiB.**
+
+- **Symptom:** three 1 vCPU / 1 GiB VMs were created with 4,096 MB each on Proxmox.
+- **Cause:** the shared on-premises size grid started at 1 vCPU / 4 GiB.
+- **Fix:** shapes of 1x1, 1x2, 2x2 and 2x4 added: a small VM keeps its size.
+- **Status:** Fixed (ADR 0112). Seen 29 Nov 2026.
+
+### KI-119
+**KubeVirt: spec.running is deprecated.**
+
+- **Message:** `Warning: spec.running is deprecated, please use spec.runStrategy instead.` (KubeVirt v1.10.0)
+- **Fix:** VMs are generated with `runStrategy: Always`. Re-applied over running VMs: no warning, no restart.
+- **Status:** Fixed (ADR 0112). Seen 29 Nov 2026.
 
 ## Any cloud
 

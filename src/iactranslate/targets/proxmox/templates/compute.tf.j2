@@ -81,4 +81,15 @@ resource "proxmox_virtual_environment_firewall_rules" "{{ c.resource_name }}" {
   }
 }
 
+# The firewall is off on a new VM, and the rules above are inert until it is
+# on (ADR 0112): seen for real, a web VM answered SSH and ping it allows
+# neither. Everything not let in by its security group is dropped.
+resource "proxmox_virtual_environment_firewall_options" "{{ c.resource_name }}" {
+  node_name     = var.node_name
+  vm_id         = proxmox_virtual_environment_vm.{{ c.resource_name }}.vm_id
+  enabled       = true
+  input_policy  = "DROP"
+  output_policy = "ACCEPT"
+}
+
 {% endfor %}

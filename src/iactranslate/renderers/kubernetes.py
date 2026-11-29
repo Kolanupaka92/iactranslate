@@ -136,7 +136,8 @@ def _virtual_machines(graph: InfrastructureGraph, plan: MigrationPlan, namespace
             "kind": "VirtualMachine",
             "metadata": {"name": name, "namespace": namespace, "labels": labels},
             "spec": {
-                "running": True,
+                # `running` is deprecated: KubeVirt v1.10 warns on it (ADR 0112).
+                "runStrategy": "Always",
                 "template": {
                     "metadata": {"labels": labels},
                     "spec": {

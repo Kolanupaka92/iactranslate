@@ -30,6 +30,13 @@ from .base import InstanceSpec
 #: Balanced (1 vCPU : 4 GiB) and memory-heavy (1 : 8) shapes, named by what they
 #: are so the generated code reads as a size and not as a cloud SKU.
 INSTANCE_CATALOG: List[InstanceSpec] = [
+    # Small shapes: without them every 1 or 2 GiB VM was planned at 4 GiB, up to
+    # four times the memory, on a hypervisor where memory is what runs out
+    # first. Seen deploying to Proxmox for real (ADR 0112).
+    InstanceSpec("small-1x1", 1, 1.0, "small", 0.0),
+    InstanceSpec("small-1x2", 1, 2.0, "small", 0.0),
+    InstanceSpec("small-2x2", 2, 2.0, "small", 0.0),
+    InstanceSpec("small-2x4", 2, 4.0, "small", 0.0),
     InstanceSpec("std-1x4", 1, 4.0, "std", 0.0),
     InstanceSpec("std-2x8", 2, 8.0, "std", 0.0),
     InstanceSpec("std-4x16", 4, 16.0, "std", 0.0),
