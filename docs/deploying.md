@@ -20,7 +20,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AWS-ADOPT](#mop-aws-adopt--adopt-running-aws-servers) | AWS | Terraform, adopting running servers | Yes, 27 Nov 2026 (ADR 0091) |
 | [MOP-GCP-TF](#mop-gcp-tf--google-cloud-with-terraform) | Google Cloud | Terraform / OpenTofu | Yes, 24 and 26 Nov 2026 (ADR 0084, 0092) |
 | [MOP-GCP-PULUMI](#mop-gcp-pulumi--google-cloud-with-pulumi) | Google Cloud | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0097, 0098) |
-| [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 Nov 2026 (ADR 0099, 0100) |
+| [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 and 29 Nov 2026 (ADR 0099, 0100, 0106) |
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28–29 Nov 2026 (ADR 0103–0105) |
@@ -208,11 +208,11 @@ These apply to every MOP below.
 
 ## MOP-AZ-TF — Azure with Terraform
 
-**Run for real:** yes, 27 Nov 2026, on a Free Trial, twice: Ubuntu and Windows behind the public load balancer (ADR 0099), then private Red Hat and Ubuntu behind the internal load balancer, out through NAT (ADR 0100).
+**Run for real:** yes, 27 Nov 2026, on a Free Trial, twice: Ubuntu and Windows behind the public load balancer (ADR 0099), then private Red Hat and Ubuntu behind the internal load balancer, out through NAT (ADR 0100). On 29 Nov 2026: Windows behind the internal load balancer, and a machine with its own public address (ADR 0106).
 
 1. `az login`; `az account set --subscription <id>`. On a new subscription, register what the output uses (free, creates nothing): `az provider register -n Microsoft.Compute --wait`, and the same for `Microsoft.Network` and `Microsoft.ManagedIdentity`.
 2. Check limits: `az vm list-usage --location <location> -o table`. A Free Trial allows 4 vCPUs and no small B-series sizes ([KI-077](known-issues.md#ki-077), [KI-078](known-issues.md#ki-078)).
-3. Set `location`, `resource_group_name`, `admin_ssh_public_key` in `terraform.tfvars`. Supply the Windows password from the environment, never from a file: `export TF_VAR_admin_password=...`. Export `ARM_SUBSCRIPTION_ID`, and `ARM_SKIP_PROVIDER_REGISTRATION=true` once step 1 is done. Don't reuse a group name you've just deleted ([KI-080](known-issues.md#ki-080)).
+3. Set `location`, `resource_group_name`, `admin_ssh_public_key` in `terraform.tfvars`. The SSH key must be RSA (`ssh-keygen -t rsa -b 3072`); the provider refuses ed25519 ([KI-105](known-issues.md#ki-105)). Supply the Windows password from the environment, never from a file: `export TF_VAR_admin_password=...`. Export `ARM_SUBSCRIPTION_ID`, and `ARM_SKIP_PROVIDER_REGISTRATION=true` once step 1 is done. Don't reuse a group name you've just deleted ([KI-080](known-issues.md#ki-080)).
 4. `terraform init`, `plan -out`, read, `apply`.
 5. `terraform plan` again → no changes ([KI-081](known-issues.md#ki-081)).
 6. Verify:
@@ -221,6 +221,8 @@ These apply to every MOP below.
    - Put a page on each web machine (nginx, or IIS with `Install-WindowsFeature Web-Server`) and request the load balancer's address several times: both machines should answer.
    - Private machines: the address they go out from (`curl -s https://api.ipify.org`) is the NAT's, `az network public-ip show -g <group> -n <project>-nat-ip`.
    - Internal load balancer: run a listener on the app port in each machine (`python3 -m http.server <port>`), then call the balancer's private address from each machine. Each should reach the other; calls that land on the caller fail ([KI-089](known-issues.md#ki-089)). Red Hat needs the port opened in its own firewall ([KI-088](known-issues.md#ki-088)).
+   - Windows behind the internal load balancer: IIS on the app port (`New-WebBinding -Port <port>` and a firewall rule) through `RunPowerShellScript`, then call the balancer from a Linux machine.
+   - A machine with its own public address (no load balancer in front): its page answers from the internet on 80, SSH (22) does not, and it goes out from its own address.
    - `az vm show -g <group> -n <vm> --query identity.type` → `UserAssigned` on every machine.
 7. `terraform destroy`; then `az group exists -n <group>` → `false`. Azure's own `NetworkWatcherRG` stays, at no cost.
 

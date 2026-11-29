@@ -159,3 +159,24 @@ def test_one_vcpu_machines_are_not_sized_up_on_azure(cpu, memory, size):
     vm = NormalizedVM(vm_name="prod-app-01", resource_name="prod_app_01", cpu=cpu, memory_gib=memory,
                       disks_gib=[30], os=UBUNTU)
     assert _plan(vm).compute[0].instance_type == size
+
+
+# --- third round: the last gaps (ADR 0106) --------------------------------------------
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_the_ssh_key_must_be_rsa_as_the_azure_provider_requires(layout):
+    # "the provided ssh-ed25519 SSH key is not supported. Only RSA SSH keys are supported by Azure"
+    files = render(layout, _plan(_vm("prod-web-01")), AZ)
+    var = re.search(r'variable "admin_ssh_public_key" \{(.*?)^}', files["variables.tf"], re.S | re.M).group(1)
+    assert 'condition     = startswith(var.admin_ssh_public_key, "ssh-rsa ")' in var
+    assert "ssh-keygen -t rsa" in var and "must be RSA" in files["README.md"]
+
+
+def test_a_machine_with_no_load_balancer_gets_its_own_address_and_only_web_ports():
+    plan = _plan(_vm("prod-web-01"))
+    assert not plan.network.load_balancers
+    text = "\n".join(render("terraform", plan, AZ).values())
+    assert text.count('resource "azurerm_public_ip"') == 1
+    ports = set(re.findall(r'destination_port_range\s+= "(\d+)"', text))
+    assert ports == {"80", "443"}  # SSH refused from the internet, as seen

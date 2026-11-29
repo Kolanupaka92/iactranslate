@@ -24,9 +24,17 @@ variable "admin_username" {
 }
 
 variable "admin_ssh_public_key" {
-  description = "SSH public key for Linux VMs. Set before `terraform apply`."
+  description = "RSA SSH public key for Linux VMs. Set before `terraform apply`."
   type        = string
   default     = "ssh-rsa REPLACE_ME"
+
+  # The azurerm provider refuses any other kind at plan: "the provided
+  # ssh-ed25519 SSH key is not supported. Only RSA SSH keys are supported by
+  # Azure" (KI-105).
+  validation {
+    condition     = startswith(var.admin_ssh_public_key, "ssh-rsa ")
+    error_message = "Use an RSA key (ssh-keygen -t rsa -b 3072). The Azure provider accepts no other kind."
+  }
 }
 
 variable "admin_password" {

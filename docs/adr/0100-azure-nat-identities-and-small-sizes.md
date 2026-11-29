@@ -53,7 +53,7 @@ back to that machine (KI-089); test from another machine.
 - The cost estimate leaves out NAT on every cloud, now about $36 a month on Azure
   (gateway plus address) (KI-090).
 - A machine with its own public address, and Windows behind the internal load
-  balancer, are still unproven on Azure.
+  balancer: proven in ADR 0106.
 
 ## Consequences
 

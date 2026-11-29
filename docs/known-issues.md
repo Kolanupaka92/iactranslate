@@ -88,6 +88,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-102](#ki-102) | Oracle state: lookup s3.us-ashburn-1.amazonaws.com: no such host | Fixed |
 | [KI-103](#ki-103) | Oracle state: NoSuchBucket for a bucket that exists | By design |
 | [KI-104](#ki-104) | Oracle state: SignatureDoesNotMatch, the secret key could not be found | By design |
+| [KI-105](#ki-105) | Azure: the provided ssh-ed25519 SSH key is not supported | Fixed |
 
 ---
 
@@ -450,6 +451,14 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **What to do:** nothing. Deploying again changed nothing on 27 Nov 2026: same machines, load balancer still serving.
 - **Status:** By design.
 
+
+### KI-105
+**Azure: the provided ssh-ed25519 SSH key is not supported.**
+
+- **Message:** `Error: - the provided ssh-ed25519 SSH key is not supported. Only RSA SSH keys are supported by Azure`, at `plan`.
+- **Cause:** the azurerm provider for Terraform accepts only RSA keys for `admin_ssh_key`. Nothing in the generated project said so.
+- **Fix:** the variable now says RSA and refuses anything else at `plan` with the command to make one (`ssh-keygen -t rsa -b 3072`); the README says so too.
+- **Status:** Fixed (ADR 0106). Seen 29 Nov 2026.
 ## Oracle Cloud
 
 ### KI-096
