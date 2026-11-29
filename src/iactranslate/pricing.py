@@ -527,3 +527,87 @@ def monthly_cost(
         if hr is not None:
             return round(hr * HOURS_PER_MONTH, 2), "live"
     return static_monthly, "static"
+
+
+# --- Commitment prices (ADR 0110) --------------------------------------------------------
+#
+# What a 1- or 3-year commitment costs for the exact size and region, from the
+# cloud's own price API: Azure Reserved VM Instances (retail prices API) and
+# AWS EC2 Reserved Instances, standard, no upfront (the Price List API's
+# `Reserved` terms, the same product records the on-demand price comes from).
+# Shown beside on-demand, never applied to the estimate: a discount the customer
+# has not bought is not their price. Google's committed-use prices are separate
+# catalog entries, not looked up yet, so Google shows none rather than a guess.
+
+_HOURS_IN = {1: 8760, 3: 26280}
+
+
+def _azure_commitment(instance_type: str, region: str, years: int) -> Optional[float]:
+    items = _azure_items(
+        "serviceName eq 'Virtual Machines' "
+        f"and armRegionName eq '{region}' "
+        f"and armSkuName eq '{instance_type}' "
+        "and priceType eq 'Reservation'"
+    )
+    if items is None:
+        return None
+    term = {1: "1 Year", 3: "3 Years"}[years]
+    prices = [i["retailPrice"] / _HOURS_IN[years] for i in items
+              if i.get("reservationTerm") == term and "Windows" not in i.get("productName", "")
+              and i.get("retailPrice")]
+    return round(min(prices), 6) if prices else None
+
+
+def _aws_commitment(instance_type: str, region: str, years: int) -> Optional[float]:
+    location = _AWS_LOCATION.get(region)
+    if not location:
+        return None
+    try:
+        import boto3  # optional dependency; graceful if absent
+
+        client = boto3.client("pricing", region_name="us-east-1")
+        resp = client.get_products(
+            ServiceCode="AmazonEC2",
+            Filters=[{"Type": "TERM_MATCH", "Field": k, "Value": v} for k, v in {
+                "instanceType": instance_type, "location": location, "operatingSystem": "Linux",
+                "tenancy": "Shared", "preInstalledSw": "NA", "capacitystatus": "Used"}.items()],
+            MaxResults=1,
+        )
+        for blob in resp.get("PriceList", []):
+            for term in json.loads(blob).get("terms", {}).get("Reserved", {}).values():
+                attrs = term.get("termAttributes", {})
+                if (attrs.get("LeaseContractLength") == f"{years}yr" and attrs.get("OfferingClass") == "standard"
+                        and attrs.get("PurchaseOption") == "No Upfront"):
+                    for dim in term["priceDimensions"].values():
+                        if dim.get("unit") == "Hrs" and float(dim["pricePerUnit"]["USD"]) > 0:
+                            return float(dim["pricePerUnit"]["USD"])
+    except Exception:  # noqa: BLE001 — no boto3 / no creds / API error -> none
+        return None
+    return None
+
+
+_COMMITMENT_FETCHERS = {"azure": _azure_commitment, "aws": _aws_commitment}
+
+#: What each cloud calls the commitment priced here.
+COMMITMENT_NAMES = {"azure": "Reserved VM Instances", "aws": "EC2 Reserved Instances (standard, no upfront)"}
+
+
+def live_commitment_hourly(cloud: str, instance_type: str, region: str, years: int) -> Optional[float]:
+    """Cached live USD/hour for a `years`-year commitment, or None."""
+    fetch = _COMMITMENT_FETCHERS.get(cloud)
+    if fetch is None or years not in _HOURS_IN:
+        return None
+    key = f"{cloud}:{region}:commit{years}:{instance_type}"
+    cache = _cache_load()
+    cached = _cache_get(cache, key)
+    if cached is not None:
+        return cached
+    if breaker_open(cloud):
+        return None
+    price = fetch(instance_type, region, years)
+    if price is None:
+        _record_failure(cloud)
+        return None
+    _record_success(cloud)
+    _cache_put(cache, key, price)
+    return price

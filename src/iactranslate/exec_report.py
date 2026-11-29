@@ -204,6 +204,25 @@ def build_executive_report(
     )
     excludes_html = "\n".join(f"<li>{_esc(x)}</li>" for x in costs.excludes)
 
+    # Ways to pay less, priced but not applied (ADR 0110).
+    option_rows = [
+        (f"{c.years}-year {c.instrument}", c.total_monthly,
+         f"{c.saving_pct:g}% off compute"
+         + (f", {c.machines_priced} of {c.machines_total} machines priced" if c.machines_priced < c.machines_total
+            else ""))
+        for c in costs.commitments
+    ]
+    if costs.own_licences and costs.own_licences.applies:
+        option_rows.append(("Your own Windows licences", costs.own_licences.total_monthly, costs.own_licences.note))
+    options_html = (
+        '<h3 class="sub">Ways to pay less (priced, not applied)</h3><div class="table-wrap"><table>'
+        "<thead><tr><th>Option</th><th class=\"num\">Monthly</th><th>Basis</th></tr></thead><tbody>"
+        + "".join(f'<tr><td>{_esc(label)}</td><td class="num">{_money(v)}</td><td class="muted">{_esc(b)}</td></tr>'
+                  for label, v, b in option_rows)
+        + "</tbody></table></div>"
+    ) if option_rows else (
+        f'<p class="muted">{_esc(costs.commitments_note)}</p>' if costs.commitments_note else "")
+
     # Cost by tier.
     tier_rows = "\n".join(
         f'<tr><td class="cap">{_esc(t)}</td><td class="num">{n}</td>'
@@ -332,9 +351,9 @@ def build_executive_report(
         <td class="num"><strong>{_money(total_cost)}</strong></td>
         <td class="num">100%</td><td></td></tr></tfoot>
     </table></div>
-    <p class="muted">{_esc(costs.pricing_basis)}. Committed-use discounts (Reserved
-      Instances, Savings Plans, CUDs) typically reduce compute 30–60% and are deliberately
-      not applied here.</p>
+    <p class="muted">{_esc(costs.pricing_basis)}. Commitments the customer has not bought
+      are never applied to this figure.</p>
+    {options_html}
     <h3 class="sub">Not included in this figure</h3>
     <ul class="excludes">{excludes_html}</ul>
   </section>

@@ -33,7 +33,7 @@ purchased is how an estimate becomes wrong in the customer's favour.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -185,6 +185,42 @@ def _basis(plan: MigrationPlan, sources: Dict[str, str]) -> str:
     return basis
 
 
+class CommitmentOption(BaseModel):
+    """What compute would cost on a commitment, beside on-demand (ADR 0110).
+
+    Never applied to `total`: the customer has not bought it. Priced live, per
+    instance type and region, from the cloud's own price API; machines whose
+    size has no live commitment price stay at on-demand in `total_monthly`.
+    """
+
+    years: int
+    instrument: str
+    compute_monthly: float
+    total_monthly: float
+    saving_monthly: float
+    saving_pct: float
+    machines_priced: int
+    machines_total: int
+
+
+class OwnLicences(BaseModel):
+    """The estimate with the customer's own Windows Server licences."""
+
+    applies: bool
+    total_monthly: float
+    saving_monthly: float
+    note: str
+
+
+class OnPremComparison(BaseModel):
+    """The cloud estimate against a monthly on-premises cost the customer gave."""
+
+    onprem_monthly: float
+    cloud_monthly: float
+    difference_monthly: float
+    note: str
+
+
 class CostBreakdown(BaseModel):
     """Estimated monthly cost, itemized. All figures USD, on-demand list price."""
 
@@ -211,12 +247,69 @@ class CostBreakdown(BaseModel):
     #: Every figure above is then zero, and zero means "not computed", never
     #: "free". Consumers must render the absence, not the number.
     priced: bool = True
+    #: 1- and 3-year commitment prices, when live pricing found them (ADR 0110).
+    commitments: List[CommitmentOption] = Field(default_factory=list)
+    commitments_note: Optional[str] = None
+    own_licences: Optional[OwnLicences] = None
+    onprem: Optional[OnPremComparison] = None
 
     @property
     def compute_share_pct(self) -> float:
         """How much of the bill is compute — the share a compute-only estimate
         would have captured."""
         return round(self.compute / self.total * 100, 1) if self.total else 0.0
+
+
+def _commitments(plan: MigrationPlan, cloud: str, total: float) -> Tuple[List[CommitmentOption], Optional[str]]:
+    name = pricing.COMMITMENT_NAMES.get(cloud)
+    if name is None:
+        return [], ("No commitment pricing for this cloud yet." if cloud != "gcp" else
+                    "Committed use discounts are not priced yet for Google Cloud.")
+    if not plan.live_pricing_requested:
+        return [], "Commitment prices need live pricing (IACTRANSLATE_PRICING=live)."
+    out: List[CommitmentOption] = []
+    region = plan.region
+    for years in (1, 3):
+        on_demand = committed = 0.0
+        priced = 0
+        for c in plan.compute:
+            rate = pricing.live_commitment_hourly(cloud, c.instance_type, region, years)
+            if rate is None:
+                continue
+            priced += 1
+            on_demand += c.estimated_monthly_cost_usd
+            committed += rate * HOURS_PER_MONTH
+        if not priced:
+            continue
+        saving = on_demand - committed
+        out.append(CommitmentOption(
+            years=years, instrument=name, compute_monthly=round(committed, 2),
+            total_monthly=round(total - saving, 2), saving_monthly=round(saving, 2),
+            saving_pct=round(100 * saving / on_demand, 1) if on_demand else 0.0,
+            machines_priced=priced, machines_total=len(plan.compute)))
+    return out, (None if out else f"The price API returned no {name} prices for these sizes in {region}.")
+
+
+def _own_licences(cloud: str, total: float, licensing: float) -> Optional[OwnLicences]:
+    if not licensing:
+        return None
+    if cloud == "azure":
+        return OwnLicences(applies=True, total_monthly=round(total - licensing, 2),
+                           saving_monthly=round(licensing, 2),
+                           note="Azure Hybrid Benefit: Windows Server licences with Software Assurance, "
+                                "on Azure's shared hosts.")
+    return OwnLicences(applies=False, total_monthly=round(total, 2), saving_monthly=0.0,
+                       note="Bringing Windows Server licences needs dedicated hosts on this cloud, "
+                            "which cost more than the licence-included price saves for most estates.")
+
+
+def compare_onprem(costs: "CostBreakdown", onprem_monthly: float) -> "CostBreakdown":
+    """The breakdown with an on-premises monthly cost set beside it."""
+    diff = round(costs.total - onprem_monthly, 2)
+    note = (f"The cloud estimate is ${abs(diff):,.0f} a month {'more' if diff > 0 else 'less'} than on-premises, "
+            "at on-demand list price; commitments and own licences can lower it.")
+    return costs.model_copy(update={"onprem": OnPremComparison(
+        onprem_monthly=round(onprem_monthly, 2), cloud_monthly=costs.total, difference_monthly=diff, note=note)})
 
 
 def estimate_costs(plan: MigrationPlan) -> CostBreakdown:
@@ -268,7 +361,11 @@ def estimate_costs(plan: MigrationPlan) -> CostBreakdown:
         excludes.insert(1, _NAT_DATA if nat else _NAT_UNPRICED)
 
     total = compute + storage + licensing + load_balancers + nat
+    commitments, commitments_note = _commitments(plan, cloud, round(total, 2))
     return CostBreakdown(
+        commitments=commitments,
+        commitments_note=commitments_note,
+        own_licences=_own_licences(cloud, round(total, 2), round(licensing, 2)),
         compute=round(compute, 2),
         storage=round(storage, 2),
         windows_licensing=round(licensing, 2),

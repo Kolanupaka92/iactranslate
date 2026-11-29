@@ -169,6 +169,7 @@ def _cmd_translate(args: argparse.Namespace) -> int:
               + (f" + LB ${costs.load_balancers:,.2f}" if costs.load_balancers else "")
               + (f" + NAT ${costs.nat:,.2f}" if costs.nat else "")
               + ")")
+        _print_cost_options(costs, getattr(args, "onprem_monthly", None))
     if args.provider:
         engine = "Claude (Anthropic)" if plan.provider_used == "anthropic" else "rule engine (deterministic)"
         print(f"AI:         {engine}"
@@ -335,6 +336,23 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 
 
+
+def _print_cost_options(costs, onprem_monthly) -> None:
+    """Ways the bill differs from on-demand list price, shown not applied (ADR 0110)."""
+    from .costing import compare_onprem
+    for c in costs.commitments:
+        print(f"  {c.years}-year {c.instrument}: ${c.total_monthly:,.2f}/month, {c.saving_pct:g}% off compute"
+              + (f" ({c.machines_priced} of {c.machines_total} machines priced)"
+                 if c.machines_priced < c.machines_total else ""))
+    if not costs.commitments and costs.commitments_note:
+        print(f"  Commitments: {costs.commitments_note}")
+    if costs.own_licences:
+        o = costs.own_licences
+        print(f"  Own Windows licences: ${o.total_monthly:,.2f}/month. {o.note}" if o.applies
+              else f"  Own Windows licences: {o.note}")
+    if onprem_monthly:
+        print(f"  On-premises: ${onprem_monthly:,.2f}/month. {compare_onprem(costs, onprem_monthly).onprem.note}")
+
 def _with_perf(vms, args: argparse.Namespace):
     """Size from a performance history when --perf is given (ADR 0109)."""
     from .performance import with_performance
@@ -351,6 +369,8 @@ def _add_perf(p: argparse.ArgumentParser) -> None:
                    help="Percentile of the performance history to size to (default 95).")
     p.add_argument("--history-days", type=float, default=30, metavar="DAYS",
                    help="History the samples should cover; less is reported as thin (default 30).")
+    p.add_argument("--onprem-monthly", type=float, default=None, metavar="USD",
+                   help="What the estate costs a month on-premises today, to compare the cloud estimate with.")
 
 def _load_inventory(path: str, source: str, column_map: Optional[str]):
     src = resolve_source(path, source)
