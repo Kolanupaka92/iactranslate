@@ -122,6 +122,9 @@ def _plan(out, runs=lambda out: 'run "plan" {\n  command = plan\n}\n'):
     inputs = {}
     if "admin_ssh_public_key" in text:
         inputs["admin_ssh_public_key"] = _ssh_key()  # the one input the operator always supplies
+    for secret in ("do_token", "nutanix_password", "proxmox_api_token"):  # from the environment (ADR 0107)
+        if f'variable "{secret}"' in text:
+            inputs[secret] = "test-not-a-secret"
     if 'check "https_certificate"' in text:  # so the HTTPS listeners are planned too
         inputs["acm_certificate_arn"] = f"arn:aws:acm:us-east-1:123456789012:certificate/{_UUID}"
     key = "variables {\n" + "".join(f'  {k} = "{v}"\n' for k, v in inputs.items()) + "}\n" if inputs else ""
