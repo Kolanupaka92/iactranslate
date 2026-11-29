@@ -43,7 +43,9 @@ pdf = ["weasyprint>=61.0"]
 sso = ["pyjwt[crypto]>=2.8"]
 # SAML single sign-on (ADR 0081). signxml is pure Python over lxml and
 # cryptography; python3-saml's xmlsec C library has no Python 3.15 wheel.
-saml = ["signxml>=5.3"]
+# lxml 6.2.1 (29 Nov 2026) shipped no Python 3.15 wheels and fails to build from
+# source in CI and the image; skip just that release.
+saml = ["signxml>=5.3", "lxml!=6.2.1"]
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",
@@ -53,6 +55,7 @@ dev = [
     "cryptography>=42.0",  # tests/test_crypto.py exercises encryption at rest
     "pyjwt[crypto]>=2.8",  # tests/test_sso.py
     "signxml>=5.3",  # tests/test_saml.py
+    "lxml!=6.2.1",  # no Python 3.15 wheels in that release
     "redis>=5.0",  # tests/test_ratelimit_shared.py
     "fakeredis[lua]>=2.21",  # ... offline, without a Redis server
     "markdown>=3.5",  # scripts/build_guide_artifact.py (docs → HTML for the Artifact)
