@@ -564,6 +564,29 @@ def _cmd_notify_test(args: argparse.Namespace) -> int:
     return 0 if all(e is None for e in results.values()) else 1
 
 
+def _cmd_handoff(args: argparse.Namespace) -> int:
+    """The mover's input files for a generated project (ADR 0111)."""
+    from .handoff import HandoffError, exclude_args, write_handoff
+    project = Path(args.project)
+    try:
+        if not args.outputs:
+            excl = exclude_args(project)
+            path = project / "handoff" / "exclude.args"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(excl) + "\n")
+            print(f"Wrote {path}: {len(excl)} machines left to the mover.")
+            print(f"Apply the network first:  tofu apply $(cat {path})")
+            print("Then:  terraform output -json > outputs.json && "
+                  f"iactranslate handoff {project} --outputs outputs.json")
+            return 0
+        for path in write_handoff(project, Path(args.outputs)):
+            print(f"Wrote {path}")
+    except HandoffError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _cmd_diff(args: argparse.Namespace) -> int:
     try:
         before = _load_inventory(args.before, args.source, args.map)
@@ -800,6 +823,14 @@ def build_parser() -> argparse.ArgumentParser:
     nt = sub.add_parser("notify-test", help="Send a test message to the configured Slack, Teams "
                                             "and email channels.")
     nt.set_defaults(func=_cmd_notify_test)
+
+    ho = sub.add_parser("handoff", help="Write the server mover's input (AWS MGN, Azure Migrate, Google "
+                                        "Migrate to VMs) for a generated project, with real IDs from its outputs.")
+    ho.add_argument("project", help="A generated project directory (with graph.json and waves.json).")
+    ho.add_argument("--outputs", default=None, metavar="PATH",
+                    help="`terraform output -json` of the applied network. Without it, only the -exclude "
+                         "arguments that apply the network without the machines are written.")
+    ho.set_defaults(func=_cmd_handoff)
 
     d = sub.add_parser("diff", help="Compare two inventory snapshots (drift detection).")
     d.add_argument("before", help="Earlier inventory export (.xlsx/.csv).")

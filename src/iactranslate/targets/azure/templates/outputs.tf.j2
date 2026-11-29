@@ -9,6 +9,21 @@ output "vnet_id" {
   value       = azurerm_virtual_network.main.id
 }
 
+# For the hand-off to Azure Migrate (ADR 0111).
+output "resource_group_id" {
+  description = "ID of the migration resource group."
+  value       = azurerm_resource_group.main.id
+}
+
+output "subnet_names" {
+  description = "Map of subnet name in the plan to its name in Azure."
+  value = {
+{% for subnet in network.subnets %}
+    "{{ subnet.name }}" = azurerm_subnet.{{ subnet.resource_name }}.name
+{% endfor %}
+  }
+}
+
 output "vm_ids" {
   description = "Map of source VM name to migrated VM ID."
   value = {

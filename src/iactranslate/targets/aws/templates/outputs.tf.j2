@@ -13,6 +13,16 @@ output "subnet_ids" {
   }
 }
 
+# For the hand-off to Application Migration Service (ADR 0111).
+output "security_group_ids" {
+  description = "Map of security group name to ID."
+  value = {
+{% for sg in network.security_groups %}
+    "{{ sg.name }}" = aws_security_group.{{ sg.resource_name }}.id
+{% endfor %}
+  }
+}
+
 output "instance_ids" {
   description = "Map of source VM name to migrated EC2 instance ID."
   value = {
