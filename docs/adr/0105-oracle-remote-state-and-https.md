@@ -21,7 +21,7 @@ a versioned bucket and a Customer Secret Key for the S3 API.
 |---|---|---|
 | `lookup s3.us-ashburn-1.amazonaws.com: no such host` at `init` | No endpoint for Oracle; `region` blank too | A namespace is asked for and becomes `endpoints = { s3 = "https://<namespace>.compat.objectstorage.<region>.oraclecloud.com" }`; region from the deployment (KI-102) |
 | `NoSuchBucket` for a bucket in the test compartment | The S3 API sees only the tenancy's S3 compartment, the root by default | Documented in the README and `backend.hcl.example` (KI-103) |
-| `SignatureDoesNotMatch` | The key's OCID used as the access key | Documented: the 40-character access key (KI-104) |
+| `SignatureDoesNotMatch` | The key's OCID used as the access key | Documented in MOP-OCI-TF: the 40-character access key |
 
 Locking was commented out in the example. It is now on for Oracle
 (`use_lockfile = true`), because Oracle honours the conditional write it needs.

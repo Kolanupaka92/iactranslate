@@ -32,6 +32,7 @@ from .models import MigrationPlan, NormalizedVM
 from .normalize import normalize
 from .observability import get_logger
 from .packager import build_project, zip_project
+from .performance import with_performance
 from .policy import PolicyResult, PolicyViolationError, evaluate
 from .pricing import live_enabled
 from .sources import resolve_source
@@ -82,6 +83,9 @@ def run_pipeline(
     zone: Optional[LandingZone] = None,
     identity: Optional[IdentityMode] = None,
     flows_path: Optional[str] = None,
+    perf_path: Optional[str] = None,
+    percentile: int = 95,
+    history_days: float = 30,
 ) -> PipelineResult:
     timings: List[StageTiming] = []
 
@@ -141,6 +145,8 @@ def run_pipeline(
 
     with stage("normalize"):
         vms = normalize(raw)
+        # Performance history replaces one-moment utilization (ADR 0109).
+        vms = with_performance(vms, perf_path, percentile, history_days)
     if not vms:
         # The source name is useful; the server-side path is not, and leaking it
         # told the caller the workspace root, the project directory and the

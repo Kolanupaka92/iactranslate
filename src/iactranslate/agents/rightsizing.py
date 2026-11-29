@@ -36,6 +36,10 @@ def _shortfall(demand, spec) -> Optional[str]:
     return None
 
 
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 def _decision_reason(vm, demand, spec, tier, overridden: bool, suggested: str,
                      too_small: bool = False, not_offered: bool = False) -> str:
     """A human-readable explanation of why this instance/tier was chosen."""
@@ -50,10 +54,12 @@ def _decision_reason(vm, demand, spec, tier, overridden: bool, suggested: str,
         if vm.mem_util_pct is not None:
             util.append(f"{vm.mem_util_pct:g}% mem")
         util_s = f" at {', '.join(util)}" if util else ""
-        basis = (
-            f"right-sized from observed utilization: {vm.cpu} vCPU / {vm.memory_gib:g} GiB"
-            f"{util_s} → {chosen}"
+        source = (
+            f"the {_ordinal(vm.perf_percentile)} percentile of {vm.perf_days:g} days of performance "
+            f"history ({vm.perf_samples:,} samples)"
+            if vm.perf_samples else "observed utilization"
         )
+        basis = f"right-sized from {source}: {vm.cpu} vCPU / {vm.memory_gib:g} GiB{util_s} → {chosen}"
     else:
         basis = (
             f"sized from allocation (no utilization data): {vm.cpu} vCPU / "
@@ -335,6 +341,11 @@ def build_compute_plans(
                     vcpu_headroom=demand.vcpu_headroom,
                     memory_headroom=demand.memory_headroom,
                     shortfall=shortfall,
+                    history=(
+                        {"percentile": vm.perf_percentile, "days": vm.perf_days or 0.0,
+                         "samples": vm.perf_samples, "coverage": vm.perf_coverage}
+                        if vm.perf_samples else None
+                    ),
                     target_vcpu=spec.vcpu if spec else None,
                     target_memory_gib=spec.memory_gib if spec else None,
                     # What the deterministic engine would have picked when the

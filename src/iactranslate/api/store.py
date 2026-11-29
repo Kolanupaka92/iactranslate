@@ -100,6 +100,9 @@ class Project:
     zip_path: Optional[Path] = None
     error: Optional[str] = None
     summary: Optional[dict] = None
+    #: A performance history to size from (ADR 0109): {"path", "percentile",
+    #: "history_days"}, or None to size from the inventory alone.
+    performance: Optional[dict] = None
 
 
 class ProjectStore:
@@ -256,7 +259,7 @@ class SqlProjectStore:
         "id", "name", "target", "source", "column_map", "region", "policy",
         "provider", "status", "workspace", "upload_path", "project_dir",
         "zip_path", "error", "summary", "created_at", "owner_id", "renderer",
-        "run_started_at", "org_id",
+        "run_started_at", "org_id", "performance",
     )
 
     def __init__(
@@ -288,6 +291,7 @@ class SqlProjectStore:
             ("renderer", "ALTER TABLE projects ADD COLUMN renderer TEXT"),
             ("run_started_at", "ALTER TABLE projects ADD COLUMN run_started_at {REAL}"),
             ("org_id", "ALTER TABLE projects ADD COLUMN org_id TEXT"),
+            ("performance", "ALTER TABLE projects ADD COLUMN performance TEXT"),
         ):
             if column not in existing:
                 # Through `schema()` so type placeholders resolve per engine —
@@ -312,6 +316,7 @@ class SqlProjectStore:
             renderer=data["renderer"] or "terraform",
             run_started_at=data["run_started_at"],
             org_id=data["org_id"],
+            performance=json.loads(data["performance"]) if data.get("performance") else None,
         )
 
     def create(
@@ -408,13 +413,14 @@ class SqlProjectStore:
     def save(self, project: Project) -> None:
         self._db.execute(
             "UPDATE projects SET status=?, upload_path=?, project_dir=?, zip_path=?, "
-            "error=?, summary=? WHERE id=?",
+            "error=?, summary=?, performance=? WHERE id=?",
             (project.status,
              str(project.upload_path) if project.upload_path else None,
              str(project.project_dir) if project.project_dir else None,
              str(project.zip_path) if project.zip_path else None,
              project.error,
              json.dumps(project.summary) if project.summary else None,
+             json.dumps(project.performance) if project.performance else None,
              project.id),
         )
 

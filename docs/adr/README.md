@@ -116,5 +116,6 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0106](0106-azure-last-gaps.md) | Azure: Windows behind the internal load balancer and a machine with its own address proven; SSH key must be RSA | Accepted |
 | [0107](0107-first-real-digitalocean-deployment.md) | First real DigitalOcean deployment: secrets from the environment only, sizes chosen by region, load-balanced droplets reachable only through it | Accepted |
 | [0108](0108-real-inventory-formats-and-hostile-files.md) | Azure Migrate, Google Migration Center, AWS Discovery and Azure reports read right; names can't become links or formulas; zip bombs refused | Accepted |
+| [0109](0109-sizing-from-performance-history.md) | Sizing from a percentile of a performance history (Migration Center perfInfo or any time series), with coverage reported | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

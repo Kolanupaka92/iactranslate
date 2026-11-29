@@ -23,7 +23,7 @@ import os
 import re
 import secrets
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -52,12 +52,14 @@ from ..normalize import normalize
 from ..observability import configure_logging, correlation_id, get_logger, new_correlation_id
 from ..pdf import PdfUnavailable
 from ..pdf import render as render_pdf
+from ..performance import PerformanceFileError, read_performance
 from ..pipeline import run_pipeline
 from ..policy import PolicyViolationError, list_policies
 from ..recommend import ScoringWeights, recommend
 from ..renderers import list_renderers, renderers_for
 from ..renderers import supports as renderer_supports
 from ..sources import list_sources, resolve_source
+from ..sources.base import InventoryTooLarge, UnsafeSpreadsheet
 from ..targets import get_target, list_targets
 from ..validation import PlanValidationError
 from . import oidc as _oidc
@@ -409,6 +411,10 @@ def _summary(project: Project) -> dict:
         "renderer": project.renderer,
         "status": project.status,
         "org_id": project.org_id,
+        # The settings only: the stored file's path is the server's business.
+        "performance": ({"percentile": project.performance.get("percentile"),
+                         "history_days": project.performance.get("history_days")}
+                        if project.performance else None),
     }
     if project.error:
         data["error"] = project.error
@@ -480,6 +486,13 @@ def _require_project(pid: str, user: Optional[User], role: Role = Role.VIEWER) -
 
 @contextmanager
 def _plaintext_upload(project: Project):
+    """The project's inventory upload, readable for as long as the block runs."""
+    with _plaintext_file(Path(str(project.upload_path))) as readable:
+        yield readable
+
+
+@contextmanager
+def _plaintext_file(path: Path):
     """Yield a filesystem path the parsers can read.
 
     The `Source` protocol is path-based — `detect(path)` sniffs headers and
@@ -495,7 +508,6 @@ def _plaintext_upload(project: Project):
     Eliminating this window entirely means teaching every source to parse from a
     buffer; that is tracked, not done here.
     """
-    path = Path(str(project.upload_path))
     blob = path.read_bytes()
     if not is_encrypted(blob):
         yield str(path)
@@ -1067,6 +1079,71 @@ async def upload(pid: str, file: UploadFile, user: Optional[User] = Depends(curr
     return _summary(project)
 
 
+async def _receive(file: UploadFile, dest: Path) -> int:
+    """Read an upload within MAX_UPLOAD_BYTES and store it encrypted. Returns its size."""
+    total = 0
+    chunks: List[bytes] = []
+    try:
+        while chunk := await file.read(_UPLOAD_CHUNK):
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, f"file exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit")
+            chunks.append(chunk)
+        await run_in_threadpool(write_file, dest, b"".join(chunks))
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
+    except EncryptionUnavailable as e:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(500, str(e)) from e
+    finally:
+        chunks.clear()
+    return total
+
+
+@router.post("/projects/{pid}/performance", dependencies=[Depends(require_api_key), Depends(limit_writes)])
+async def upload_performance(
+    pid: str,
+    file: UploadFile,
+    percentile: int = Form(95),
+    history_days: float = Form(30),
+    user: Optional[User] = Depends(current_user),
+) -> dict:
+    """A performance history to size from: one row per machine per sample (ADR 0109)."""
+    project = _require_project(pid, user, Role.EDITOR)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".csv", ".xlsx"}:
+        raise HTTPException(400, f"unsupported file type '{suffix}' (expected .csv or .xlsx)")
+    if not 1 <= percentile <= 100:
+        raise HTTPException(400, "percentile must be between 1 and 100")
+    if not 1 <= history_days <= 366:
+        raise HTTPException(400, "history_days must be between 1 and 366")
+    dest = project.workspace / f"performance{suffix}"
+    total = await _receive(file, dest)
+    # Read it now, so a file with no machine or use columns fails here, not at run.
+    try:
+        with _plaintext_file(dest) as readable:
+            machines = len(await run_in_threadpool(read_performance, readable))
+    except (PerformanceFileError, UnsafeSpreadsheet, InventoryTooLarge, ValueError) as e:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, f"performance file: {e}") from e
+    project.performance = {"path": str(dest), "percentile": percentile, "history_days": history_days}
+    store.save(project)
+    logger.info("project %s performance history: %d bytes, %d machines", project.id, total, machines)
+    return {**_summary(project), "performance": {"machines": machines, "percentile": percentile,
+                                                 "history_days": history_days}}
+
+
+@router.delete("/projects/{pid}/performance", dependencies=[Depends(require_api_key), Depends(limit_writes)])
+def delete_performance(pid: str, user: Optional[User] = Depends(current_user)) -> dict:
+    project = _require_project(pid, user, Role.EDITOR)
+    if project.performance and project.performance.get("path"):
+        Path(project.performance["path"]).unlink(missing_ok=True)
+    project.performance = None
+    store.save(project)
+    return _summary(project)
+
+
 def _execute_run(project: Project) -> None:
     """Run the pipeline for a project and update its status/summary in place.
 
@@ -1097,9 +1174,14 @@ def _run_failed(project: Project, failure: str, started: float) -> None:
 def _execute_run_locked(project: Project, out_dir: Path) -> None:
     started = time.time()
     try:
-        with _plaintext_upload(project) as readable:
+        perf = project.performance or {}
+        with _plaintext_upload(project) as readable, (
+                _plaintext_file(Path(perf["path"])) if perf.get("path") else nullcontext()) as perf_readable:
             result = run_pipeline(
                 input_path=readable,
+                perf_path=perf_readable,
+                percentile=int(perf.get("percentile", 95)),
+                history_days=float(perf.get("history_days", 30)),
                 project_name=project.name,
                 out_dir=str(out_dir),
                 target=project.target,
@@ -1162,6 +1244,10 @@ def _execute_run_locked(project: Project, out_dir: Path) -> None:
         # is too small, and the console says so (ADR 0086).
         "undersized_count": sum(1 for c in result.plan.compute if c.undersized),
         "disk_too_large_count": sum(1 for c in result.plan.compute if c.disk_too_large),
+        # How many machines were sized from a performance history (ADR 0109).
+        "sized_from_history_count": sum(
+            1 for c in result.plan.compute
+            if c.decision and any(e.field == "performance_history" for e in c.decision.evidence)),
         "provider_requested": project.provider,
         "provider_used": result.plan.provider_used,
         "confidence": {
@@ -1189,6 +1275,8 @@ def _execute_run_locked(project: Project, out_dir: Path) -> None:
                 "tier": c.tier.value,
                 "undersized": c.undersized,
                 "disk_too_large": c.disk_too_large,
+                "sized_from_history": any(e.field == "performance_history" for e in c.decision.evidence)
+                if c.decision else False,
                 "basis": c.decision.basis.value if c.decision else None,
                 "basis_label": c.decision.basis.label if c.decision else None,
                 "evidence": (

@@ -74,6 +74,8 @@ _FIELDS: Dict[str, Tuple[List[str], set]] = {
     "os": (["os name", "operating system", "guest os", "os", "platform"],
            {"version", "architecture", "arch", "type", "publisher", "family", "license"}),
     "os_version": (["os version"], set()),
+    # The export's own id for a machine: what a performance file joins on (ADR 0109).
+    "machine_id": (["machine id", "vm id", "server id", "vm uuid", "uuid", "external id"], {"bios", "mac"}),
     "os_type": (["os type", "os family"], set()),
     "network": (["port group", "network", "vlan", "subnet"], {"adapters", "in", "out", "throughput"}),
     "ip": (["primary ip address", "primary ip", "ip addresses", "ip address", "ipv4", "ip"],
@@ -195,6 +197,7 @@ class GenericSource:
                 "network": cell(row, resolved["network"]),
                 "ip": cell(row, resolved["ip"]),
                 "cluster": cell(row, resolved["cluster"]),
+                "uuid": cell(row, resolved["machine_id"]),
             }
             memory = _gib(cell(row, resolved["memory"]), units.get("memory"))
             if memory is not None:

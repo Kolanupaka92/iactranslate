@@ -313,8 +313,45 @@ def _check_memory_unit(vms: List[NormalizedVM]) -> List[Finding]:
     )]
 
 
+def _check_performance_coverage(vms: List[NormalizedVM]) -> List[Finding]:
+    """With a performance history, which machines it misses or covers thinly (ADR 0109)."""
+    measured = [v for v in vms if v.perf_samples]
+    if not measured:
+        return []
+    findings: List[Finding] = []
+    missing = [v.vm_name for v in vms if not v.perf_samples]
+    if missing:
+        findings.append(Finding(
+            id="perf-history-missing",
+            category="data-quality",
+            severity=Severity.MEDIUM,
+            title=f"No performance history for {plural(len(missing), 'machine')}",
+            detail=(f"{plural(len(measured), 'machine')} {'is' if len(measured) == 1 else 'are'} sized from "
+                    f"performance history; {plural(len(missing), 'other')} "
+                    f"{'is' if len(missing) == 1 else 'are'} sized from allocation, so their cost is higher."),
+            recommendation="Add these machines to the performance export, matched by id or name.",
+            affected=missing,
+        ))
+    thin = [v for v in measured if v.perf_coverage is not None and v.perf_coverage < 0.8]
+    if thin:
+        e = min(thin, key=lambda v: v.perf_coverage)
+        findings.append(Finding(
+            id="perf-history-thin",
+            category="data-quality",
+            severity=Severity.MEDIUM,
+            title=f"Thin performance history: {plural(len(thin), 'machine')}",
+            detail=(f"{plural(len(thin), 'machine')} {'has' if len(thin) == 1 else 'have'} less than 80% of the "
+                    f"history asked for (e.g. {e.vm_name}: {e.perf_days:g} days, {e.perf_samples:,} samples). "
+                    "A short history can miss month-end or seasonal peaks."),
+            recommendation="Collect a full month, including a busy period, and size again.",
+            affected=[v.vm_name for v in thin],
+        ))
+    return findings
+
+
 _CHECKS: List[Callable[[List[NormalizedVM]], List[Finding]]] = [
     _check_memory_unit,
+    _check_performance_coverage,
     _check_powered_off,
     _check_missing_os,
     _check_legacy_os,

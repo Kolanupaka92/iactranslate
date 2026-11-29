@@ -123,6 +123,13 @@ class NormalizedVM(BaseModel):
     # it is what de-duplication and snapshot diffs match on when present.
     source_uuid: Optional[str] = None
     tags: Dict[str, str] = Field(default_factory=dict)
+    # What the utilization rests on when it came from a performance history
+    # (ADR 0109): how many samples, over how many days, which percentile, and
+    # the share of the history asked for that the samples cover.
+    perf_samples: Optional[int] = None
+    perf_days: Optional[float] = None
+    perf_percentile: Optional[int] = None
+    perf_coverage: Optional[float] = None
 
     @field_validator("vm_name")
     @classmethod

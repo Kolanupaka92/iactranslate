@@ -16,10 +16,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 
 | ID | Short name | Status |
 |---|---|---|
-| [KI-001](#ki-001) | Terraform can't use an `aws login` sign-in | Workaround |
 | [KI-002](#ki-002) | AWS Free plan refuses the instance type | Workaround |
-| [KI-003](#ki-003) | AWS sign-in expired or ended | Workaround |
-| [KI-004](#ki-004) | `aws login` request expired | Workaround |
 | [KI-010](#ki-010) | Machines behind an AWS load balancer reachable directly | Fixed |
 | [KI-011](#ki-011) | AWS HTTPS listener refused: no certificate | Fixed |
 | [KI-012](#ki-012) | A newer image replaces every server | Fixed |
@@ -32,7 +29,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-021](#ki-021) | CloudFormation drops machines with similar names | Fixed |
 | [KI-022](#ki-022) | CloudFormation/CDK data disks left after deleting the stack | By design |
 | [KI-023](#ki-023) | CDK deploy fails: not bootstrapped | Workaround |
-| [KI-030](#ki-030) | Pulumi: `pip list` fails | Workaround |
 | [KI-031](#ki-031) | Pulumi AWS load balancer name refused | Fixed |
 | [KI-032](#ki-032) | Pulumi Azure/Google load balancer program won't run | Fixed |
 | [KI-033](#ki-033) | Pulumi, Bicep: data disks missing | Fixed |
@@ -40,13 +36,11 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-035](#ki-035) | Pulumi Google: every resource name refused | Fixed |
 | [KI-036](#ki-036) | Pulumi Google: attached disk has no project | Fixed |
 | [KI-037](#ki-037) | Pulumi: no routing or NAT (AWS, Google) | Fixed |
-| [KI-040](#ki-040) | Google: `cloud-platform scope is required but not consented` | Workaround |
 | [KI-041](#ki-041) | Google internal load balancer: instance in wrong subnetwork | Fixed |
 | [KI-042](#ki-042) | Google: changing a machine requires stopping it | Fixed |
 | [KI-043](#ki-043) | Google internal load balancer backends never healthy | Fixed |
 | [KI-044](#ki-044) | Google data disks detached on a later run | Fixed |
 | [KI-045](#ki-045) | Google: a new project's APIs are off | Workaround |
-| [KI-046](#ki-046) | Google sign-in for tools never completes | Workaround |
 | [KI-050](#ki-050) | Boot disk smaller than the image | Fixed |
 | [KI-051](#ki-051) | Oracle: one OCPU counted as one vCPU | Fixed |
 | [KI-052](#ki-052) | Oracle: no SUSE image, plan fails | Fixed |
@@ -54,7 +48,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-060](#ki-060) | Machine larger than the largest size, silently shrunk | Fixed |
 | [KI-061](#ki-061) | VMware CSV "Provisioned MB" read as no disk | Fixed |
 | [KI-070](#ki-070) | Hosted service: database connections run out | Fixed |
-| [KI-071](#ki-071) | Hosted service: Google sign-in fails in an embedded browser | Workaround |
 | [KI-072](#ki-072) | Hosted service: live database had a public address | Fixed |
 | [KI-073](#ki-073) | Restore check: `postgres` can't read the app's tables | Workaround |
 | [KI-074](#ki-074) | Pulumi Google: Windows silent after an early restart | Fixed |
@@ -87,7 +80,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-101](#ki-101) | Oracle: 400-InvalidParameter, volumeSize 10 GB is not supported | Fixed |
 | [KI-102](#ki-102) | Oracle state: lookup s3.us-ashburn-1.amazonaws.com: no such host | Fixed |
 | [KI-103](#ki-103) | Oracle state: NoSuchBucket for a bucket that exists | By design |
-| [KI-104](#ki-104) | Oracle state: SignatureDoesNotMatch, the secret key could not be found | By design |
 | [KI-105](#ki-105) | Azure: the provided ssh-ed25519 SSH key is not supported | Fixed |
 | [KI-106](#ki-106) | DigitalOcean: 401 Unable to authenticate you, with the token exported | Fixed |
 | [KI-107](#ki-107) | DigitalOcean: a database size not sold in nyc3 | Fixed |
@@ -103,20 +95,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 
 ---
 
-## Signing in and accounts
-
-### KI-001
-**Terraform can't use an `aws login` sign-in.**
-
-- **Message:** `No valid credential sources found` … `failed to refresh cached credentials, no EC2 IMDS role found`
-- **Affects:** Terraform and Pulumi on AWS when you signed in with `aws login`.
-- **Cause:** the AWS provider can't read `aws login` sessions yet.
-- **Fix:** a second profile that asks the AWS CLI for the session, and `AWS_PROFILE=<name>-terraform` for Terraform and Pulumi:
-  ```ini
-  [profile <name>-terraform]
-  credential_process = aws configure export-credentials --profile <name> --format process
-  ```
-- **Status:** Workaround. The generated README says so (ADR 0094). Seen 26 Nov 2026.
+## AWS
 
 ### KI-002
 **AWS Free plan refuses the instance type.**
@@ -126,24 +105,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** the Free plan allows only free-tier instance types (t3.micro, t3.small, c7i-flex.large, m7i-flex.large and a few others).
 - **Fix:** upgrade the account to the paid plan (AWS Settings), or test with an inventory that sizes to free-tier types. List them: `aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true`.
 - **Status:** Workaround (account limit). Seen 26 Nov 2026.
-
-### KI-003
-**AWS sign-in expired or ended.**
-
-- **Message:** `Error loading login session token: Unable to load a existing login session … Please reauthenticate with 'aws login'.`
-- **Cause:** the session ended (12 hours, or `aws logout`, or ended on AWS's side).
-- **Fix:** `aws login --region <region> --profile <name>` again. Nothing deployed is affected.
-- **Status:** Workaround. Seen 27 Nov 2026, after about 6 hours.
-
-### KI-004
-**`aws login` request expired.**
-
-- **Message:** `The pending authorization to retrieve an SSO token has expired.`
-- **Cause:** the browser approval wasn't completed within a few minutes.
-- **Fix:** run `aws login` again in a terminal you can see, and approve straight away. If the browser is on another device, add `--remote`.
-- **Status:** Workaround. Seen 26 Nov 2026.
-
-## AWS
 
 ### KI-010
 **Machines behind an AWS load balancer reachable directly from the internet.**
@@ -241,14 +202,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 
 ## Pulumi and Bicep
 
-### KI-030
-**Pulumi: `pip list` fails.**
-
-- **Message:** `failed to discover package requirements: calling … -m pip list --format json: exit status 1`
-- **Cause:** the Python environment has no `pip` (for example one made by `uv venv`).
-- **Fix:** `python -m ensurepip` or `uv pip install pip` in that environment.
-- **Status:** Workaround. Seen 27 Nov 2026.
-
 ### KI-031
 **Pulumi AWS load balancer or target group name refused.**
 
@@ -302,13 +255,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 
 ## Google Cloud
 
-### KI-040
-**`cloud-platform scope is required but not consented`.**
-
-- **Cause:** the Google Cloud box on the consent page wasn't ticked during `gcloud auth application-default login`.
-- **Fix:** run it again and tick it.
-- **Status:** Workaround. Seen 24 Nov 2026.
-
 ### KI-041
 **Google internal load balancer: instance in the wrong subnetwork.**
 
@@ -342,13 +288,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** the first apply in a new project fails because the Compute Engine or IAM API is disabled.
 - **Fix:** `gcloud services enable compute.googleapis.com iam.googleapis.com --project <project>`.
 - **Status:** Workaround. The README says so.
-
-### KI-046
-**Google sign-in for tools never completes.**
-
-- **Symptom:** `gcloud auth application-default login` keeps waiting after you approve in the browser; or the `--no-launch-browser` variant fails.
-- **Workaround:** for a session, give tools the short-lived credential `gcloud` already has: `GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" terraform plan` (or `pulumi up`). It lasts an hour and isn't saved.
-- **Status:** Workaround. Seen 27 Nov 2026.
 
 ## Azure
 
@@ -462,7 +401,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **What to do:** nothing. Deploying again changed nothing on 27 Nov 2026: same machines, load balancer still serving.
 - **Status:** By design.
 
-
 ### KI-105
 **Azure: the provided ssh-ed25519 SSH key is not supported.**
 
@@ -512,7 +450,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **What to do:** open the application's port on the machine, as you would on-premises, e.g. `iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT` and save it. The README says so.
 - **Status:** By design. Seen 28 Nov 2026.
 
-
 ### KI-101
 **Oracle: 400-InvalidParameter, volumeSize 10 GB is not supported.**
 
@@ -537,13 +474,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **What to do:** create the state bucket in that compartment, with versioning on. The README and `backend.hcl.example` say so.
 - **Status:** By design. Seen 29 Nov 2026.
 
-### KI-104
-**Oracle state: SignatureDoesNotMatch, the secret key could not be found.**
-
-- **Message:** `SignatureDoesNotMatch ... The secret key required to complete authentication could not be found.`
-- **Cause:** `aws_access_key_id` held the Customer Secret Key's OCID (`ocid1.credential...`). The access key is the 40-character hex value shown in the key list.
-- **What to do:** use the access key; `oci iam customer-secret-key list --user-id <user>` shows it as `id`. The secret is shown only once, when the key is made.
-- **Status:** By design. Seen 29 Nov 2026.
 ## DigitalOcean
 
 ### KI-106
@@ -684,7 +614,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Fix:** the first keeps the name and the next gets its own (`dev-web-01-2`). Names that never clashed are unchanged.
 - **Status:** Fixed (ADR 0099).
 
-
 ### KI-050
 **Boot disk smaller than the image.**
 
@@ -733,13 +662,6 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Fix:** one shared pool.
 - **Status:** Fixed (November 2026).
 
-### KI-071
-**Google sign-in fails in an embedded browser.**
-
-- **Symptom:** a passkey prompt that can't complete.
-- **Fix:** sign in from a normal browser such as Chrome.
-- **Status:** Workaround. Seen 24 Nov 2026.
-
 ### KI-072
 **The live database had a public address.**
 
@@ -773,5 +695,4 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** each forwarding rule took its own ephemeral address.
 - **Fix:** one reserved address for every port. Existing deployments get a new public address once: update DNS.
 - **Status:** Fixed (ADR 0098). Proven 27 Nov 2026 in Terraform and Pulumi.
-
 

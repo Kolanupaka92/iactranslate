@@ -130,6 +130,7 @@ def sizing_decision(
     target_memory_gib: Optional[float] = None,
     alternatives: Optional[List[str]] = None,
     shortfall: Optional[str] = None,
+    history: Optional[dict] = None,
 ) -> Decision:
     """Build the evidence for one instance-type choice.
 
@@ -138,6 +139,9 @@ def sizing_decision(
     once provisioned.
     """
     measured = cpu_util_pct is not None or mem_util_pct is not None
+    # Use from a performance history is a percentile of many samples, not one
+    # figure from the inventory (ADR 0109).
+    where = "performance history" if history else "inventory"
     evidence = [
         Evidence(field="allocated", source="inventory",
                  value=f"{source_vcpu} vCPU / {source_memory_gib:g} GiB"),
@@ -145,12 +149,12 @@ def sizing_decision(
     unknowns: List[str] = []
 
     if cpu_util_pct is not None:
-        evidence.append(Evidence(field="cpu_util_pct", source="inventory",
+        evidence.append(Evidence(field="cpu_util_pct", source=where,
                                  value=f"{cpu_util_pct:g}%"))
     else:
         unknowns.append("CPU utilization was not in the inventory")
     if mem_util_pct is not None:
-        evidence.append(Evidence(field="mem_util_pct", source="inventory",
+        evidence.append(Evidence(field="mem_util_pct", source=where,
                                  value=f"{mem_util_pct:g}%"))
     else:
         unknowns.append("Memory utilization was not in the inventory")
@@ -169,7 +173,16 @@ def sizing_decision(
             for what, measured_pct, h in (
                 ("CPU", cpu_util_pct, vcpu_headroom), ("memory", mem_util_pct, memory_headroom))
         ]
-    if measured:
+    if history:
+        evidence.append(Evidence(
+            field="performance_history", source="performance file",
+            value=f"{history['percentile']}th percentile of {history['days']:g} days, {history['samples']:,} samples"))
+        coverage = history.get("coverage")
+        if coverage is not None and coverage < 0.8:
+            unknowns.append(f"The history covers {coverage:.0%} of the period asked for; "
+                            "a busier period may be missing")
+        assumptions.append("The history includes the workload's busy periods")
+    elif measured:
         assumptions.append(
             "Utilization in the inventory is representative of normal load"
         )

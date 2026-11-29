@@ -118,6 +118,9 @@ def _cmd_translate(args: argparse.Namespace) -> int:
             policy_config=policy_config,
             identity=parse_identity_mode(getattr(args, "instance_identity", None)),
             flows_path=getattr(args, "flows", None),
+            perf_path=getattr(args, "perf", None),
+            percentile=getattr(args, "percentile", 95),
+            history_days=getattr(args, "history_days", 30),
             zone=LandingZone(
                 cidr=getattr(args, "vpc_cidr", None) or DEFAULT_CIDR,
                 tags=_parse_kv(getattr(args, "tags", None)),
@@ -199,7 +202,7 @@ def _cmd_translate(args: argparse.Namespace) -> int:
 def _cmd_recommend(args: argparse.Namespace) -> int:
     try:
         src = resolve_source(args.input, args.source)
-        vms = normalize(src.parse(args.input, column_map=_parse_column_map(args.map)))
+        vms = _with_perf(normalize(src.parse(args.input, column_map=_parse_column_map(args.map))), args)
     except (UnknownSourceError, UnsafeSpreadsheet, InventoryTooLarge) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -234,7 +237,7 @@ def _cmd_recommend(args: argparse.Namespace) -> int:
 def _cmd_assess(args: argparse.Namespace) -> int:
     try:
         src = resolve_source(args.input, args.source)
-        vms = normalize(src.parse(args.input, column_map=_parse_column_map(args.map)))
+        vms = _with_perf(normalize(src.parse(args.input, column_map=_parse_column_map(args.map))), args)
     except (UnknownSourceError, UnsafeSpreadsheet, InventoryTooLarge) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -291,7 +294,7 @@ def _cmd_assess(args: argparse.Namespace) -> int:
 def _cmd_report(args: argparse.Namespace) -> int:
     try:
         src = resolve_source(args.input, args.source)
-        vms = normalize(src.parse(args.input, column_map=_parse_column_map(args.map)))
+        vms = _with_perf(normalize(src.parse(args.input, column_map=_parse_column_map(args.map))), args)
     except (UnknownSourceError, UnsafeSpreadsheet, InventoryTooLarge) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -331,6 +334,24 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def _with_perf(vms, args: argparse.Namespace):
+    """Size from a performance history when --perf is given (ADR 0109)."""
+    from .performance import with_performance
+    return with_performance(vms, getattr(args, "perf", None), getattr(args, "percentile", 95),
+                            getattr(args, "history_days", 30))
+
+
+def _add_perf(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--perf", default=None, metavar="PATH",
+                   help="Performance history: one row per machine per sample (Google Migration Center "
+                        "perfInfo.csv, or any CSV/XLSX with a machine, a time and CPU/memory %%). Sizes from "
+                        "a percentile of it instead of allocation.")
+    p.add_argument("--percentile", type=int, default=95, metavar="N",
+                   help="Percentile of the performance history to size to (default 95).")
+    p.add_argument("--history-days", type=float, default=30, metavar="DAYS",
+                   help="History the samples should cover; less is reported as thin (default 30).")
+
 def _load_inventory(path: str, source: str, column_map: Optional[str]):
     src = resolve_source(path, source)
     return normalize(src.parse(path, column_map=_parse_column_map(column_map)))
@@ -340,7 +361,7 @@ def _cmd_transfer(args: argparse.Namespace) -> int:
     """How long the data takes to move, and whether it fits the cutover window."""
     try:
         src = resolve_source(args.input, args.source)
-        vms = normalize(src.parse(args.input, column_map=_parse_column_map(args.map)))
+        vms = _with_perf(normalize(src.parse(args.input, column_map=_parse_column_map(args.map))), args)
     except (UnknownSourceError, UnsafeSpreadsheet, InventoryTooLarge) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -609,6 +630,7 @@ def build_parser() -> argparse.ArgumentParser:
                     "unnamed weights keep their default.")
 
     t = sub.add_parser("translate", help="Translate a discovery export into a Terraform project.")
+    _add_perf(t)
     t.add_argument("input", help="Path to an inventory export (.xlsx/.csv): RVTools, Hyper-V, CMDB, cloud.")
     t.add_argument("--target", default="aws", help=f"Target cloud ({', '.join(list_targets())}).")
     t.add_argument("--source", default="auto", help=src_help)
@@ -668,6 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.set_defaults(func=_cmd_translate)
 
     r = sub.add_parser("recommend", help="Compare all clouds and recommend the best fit.")
+    _add_perf(r)
     r.add_argument("input", help="Path to an inventory export (.xlsx/.csv).")
     r.add_argument("--source", default="auto", help=src_help)
     r.add_argument("--map", default=None, help=map_help)
@@ -675,6 +698,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(func=_cmd_recommend)
 
     a = sub.add_parser("assess", help="Assess an estate's migration readiness (risks, cost, data gaps).")
+    _add_perf(a)
     a.add_argument("input", help="Path to an inventory export (.xlsx/.csv).")
     a.add_argument("--source", default="auto", help=src_help)
     a.add_argument("--map", default=None, help=map_help)
@@ -686,6 +710,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.set_defaults(func=_cmd_assess)
 
     rp = sub.add_parser("report", help="Generate a client-facing executive migration report (HTML).")
+    _add_perf(rp)
     rp.add_argument("input", help="Path to an inventory export (.xlsx/.csv).")
     rp.add_argument("--target", default="aws", help=f"Target cloud ({', '.join(list_targets())}).")
     rp.add_argument("--source", default="auto", help=src_help)

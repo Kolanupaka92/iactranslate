@@ -79,7 +79,7 @@ These apply to every MOP below.
 
 **Run for real:** yes, 54 resources in us-east-2 on 26 Nov 2026 (ADR 0095).
 
-1. **Sign in.** With the AWS CLI v2.32 or later: `aws login --region <region> --profile <name>`, and approve in the browser. Terraform can't read these sessions, so add a profile that asks the CLI for them ([KI-001](known-issues.md#ki-001)):
+1. **Sign in.** With the AWS CLI v2.32 or later: `aws login --region <region> --profile <name>`, and approve in the browser. Terraform can't read these sessions, so add a profile that asks the CLI for them:
    ```ini
    # ~/.aws/config
    [profile <name>-terraform]
@@ -149,7 +149,7 @@ These apply to every MOP below.
 **Run for real:** yes, 27 Nov 2026 (ADR 0096), and again after its routing was added (ADR 0097): 50 resources, the public load balancer reachable from the internet, private machines out through NAT.
 
 1. Sign in as MOP-AWS-TF step 1 and use the `-terraform` profile: the Pulumi AWS provider can't read `aws login` sessions either.
-2. **Python environment:** a virtual environment with `pip` in it ([KI-030](known-issues.md#ki-030)), then `pip install -r requirements.txt`.
+2. **Python environment:** a virtual environment with `pip` in it, then `pip install -r requirements.txt`.
 3. **State:** `pulumi login` (Pulumi Cloud) or `pulumi login file://<folder>` (local). Set `PULUMI_CONFIG_PASSPHRASE` for local state.
 4. `pulumi stack init <stack>`; `pulumi config set acmCertificateArn <arn>` to serve HTTPS.
 5. `pulumi preview`, read it, then `pulumi up`. About 2.5 minutes.
@@ -178,7 +178,7 @@ These apply to every MOP below.
 
 **Run for real:** yes, twice: 16 resources (ADR 0084), then 37 with Windows, data disks and both load balancers (ADR 0092).
 
-1. **Sign in for Terraform:** `gcloud auth application-default login`. Tick the Google Cloud box on the consent page ([KI-040](known-issues.md#ki-040)). If it never completes, use [KI-046](known-issues.md#ki-046).
+1. **Sign in for Terraform:** `gcloud auth application-default login`. Tick the Google Cloud box on the consent page. If it never completes, give the tools the credential `gcloud` already has: `GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"` (an hour, not saved).
 2. **Use a separate project for trials.** Turn on the APIs a new project has off:
    ```bash
    gcloud services enable compute.googleapis.com iam.googleapis.com --project <project>
@@ -263,7 +263,7 @@ These apply to every MOP below.
 1. **API key.** Console → My profile → API keys → Add API key → Generate API key pair. Save the private key as `~/.oci/oci_api_key.pem` (`chmod 600`), paste the configuration file preview into `~/.oci/config` and point its `key_file` at the key. Install the CLI (`pip install oci-cli`) and check: `oci iam region-subscription list`.
 2. **A compartment for it,** so it can be shown empty afterwards: `oci iam compartment create --compartment-id <tenancy> --name <name> --description ...`.
 3. **Set** `tenancy_ocid`, `user_ocid`, `fingerprint`, `private_key_path` (from `~/.oci/config`), `compartment_id`, `region` and `admin_ssh_public_key` in a `*.auto.tfvars` file kept out of git.
-   **Remote state:** make a Customer Secret Key (My profile → Customer secret keys) and save it as a profile in `~/.aws/credentials`; the access key is the 40-character value, not the key's OCID ([KI-104](known-issues.md#ki-104)). Create a versioned bucket in the tenancy's S3 compartment, the root by default ([KI-103](known-issues.md#ki-103)). Generate with `--state-backend auto --state-config bucket=<bucket>,key=<name>.tfstate,namespace=$(oci os ns get --query data --raw-output)` and run every command with `AWS_PROFILE=<profile>`. Locking works: a second plan during an apply is refused ([KI-102](known-issues.md#ki-102)).
+   **Remote state:** make a Customer Secret Key (My profile → Customer secret keys) and save it as a profile in `~/.aws/credentials`; the access key is the 40-character value, not the key's OCID. Create a versioned bucket in the tenancy's S3 compartment, the root by default ([KI-103](known-issues.md#ki-103)). Generate with `--state-backend auto --state-config bucket=<bucket>,key=<name>.tfstate,namespace=$(oci os ns get --query data --raw-output)` and run every command with `AWS_PROFILE=<profile>`. Locking works: a second plan during an apply is refused ([KI-102](known-issues.md#ki-102)).
 4. **Check your limits.** Every machine is VM.Standard.E5.Flex, sized in OCPUs of two vCPUs (ADR 0088, 0103): `oci limits value list --service-name compute --compartment-id <tenancy> --all`, look at `standard-e5-core-count` per availability domain. A new tenancy's E4 limit is 0 ([KI-096](known-issues.md#ki-096)). One NAT gateway per tenancy on a trial.
 5. **`init`, `plan -out`, read, `apply`.** About 6 minutes; Windows takes longest. Plan again: "No changes".
 6. **Open your ports on the machines.** Oracle's Ubuntu and Oracle Linux images let in only SSH ([KI-100](known-issues.md#ki-100)). Every machine is private; machines behind the public load balancer go out through NAT ([KI-097](known-issues.md#ki-097)). Windows passwords: `oci compute instance get-windows-initial-credentials`.
