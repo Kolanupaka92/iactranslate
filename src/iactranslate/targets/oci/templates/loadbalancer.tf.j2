@@ -16,7 +16,35 @@ resource "oci_load_balancer_load_balancer" "{{ lb.resource_name }}" {
 
   subnet_ids = [oci_core_subnet.{{ (network.subnets | selectattr("tier", "equalto", lb.subnet_tier) | list | first).resource_name }}.id]
   is_private = {{ "false" if lb.internet_facing else "true" }}
+  # Its own listeners are let in by its own security group: the subnet's default
+  # security list lets nothing in (ADR 0103).
+  network_security_group_ids = [oci_core_network_security_group.{{ lb.resource_name }}.id]
 }
+
+resource "oci_core_network_security_group" "{{ lb.resource_name }}" {
+  compartment_id = var.compartment_id
+  vcn_id         = oci_core_vcn.main.id
+  display_name   = "${var.project_name}-{{ lb.name }}"
+}
+
+{% for listener in lb.listeners %}
+resource "oci_core_network_security_group_security_rule" "{{ lb.resource_name }}_in_{{ listener.listener_port }}" {
+  network_security_group_id = oci_core_network_security_group.{{ lb.resource_name }}.id
+  direction                 = "INGRESS"
+  protocol                  = "6"
+  source                    = "{{ "0.0.0.0/0" if lb.internet_facing else network.vpc_cidr }}"
+  source_type               = "CIDR_BLOCK"
+  description               = "Listener {{ listener.listener_port }}"
+
+  tcp_options {
+    destination_port_range {
+      min = {{ listener.listener_port }}
+      max = {{ listener.listener_port }}
+    }
+  }
+}
+
+{% endfor %}
 
 {% for listener in lb.listeners %}
 resource "oci_load_balancer_backend_set" "{{ lb.resource_name }}_{{ listener.listener_port }}" {

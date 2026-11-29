@@ -87,6 +87,10 @@ def _lb_id(resource_name: str) -> str:
     return f"lb:{resource_name}"
 
 
+# Clouds where a public subnet reaches the internet only with a public address.
+PRIVATE_BEHIND_PUBLIC_LB = frozenset({"aws", "oci"})
+
+
 def assign_subnets(plan: MigrationPlan) -> Dict[str, str]:
     """Map each compute vm_name -> a subnet resource_name, spread round-robin
     across that tier's subnets (e.g. across availability zones) rather than
@@ -108,13 +112,13 @@ def assign_subnets(plan: MigrationPlan) -> Dict[str, str]:
         {vm for lb in plan.network.load_balancers if not lb.internet_facing for vm in lb.targets}
         if plan.target == "gcp" else set()
     )
-    # AWS: a machine behind a public load balancer goes in a private subnet and
-    # out through NAT. In a public subnet without its own address it can't reach
-    # the internet at all, and with one it can be reached around the load
-    # balancer. Found deploying for real (ADR 0095).
+    # AWS and Oracle: a machine behind a public load balancer goes in a private
+    # subnet and out through NAT. In a public subnet without its own address it
+    # can't reach the internet at all, and with one it can be reached around the
+    # load balancer. Found deploying for real (ADR 0095, ADR 0103).
     behind_public_lb = (
         {vm for lb in plan.network.load_balancers if lb.internet_facing for vm in lb.targets}
-        if plan.target == "aws" else set()
+        if plan.target in PRIVATE_BEHIND_PUBLIC_LB else set()
     )
     for c in plan.compute:
         tier = SubnetTier.PRIVATE if c.vm_name in behind_public_lb and private else c.subnet_tier

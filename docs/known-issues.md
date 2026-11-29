@@ -79,6 +79,11 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-093](#ki-093) | Windows Server 2008 R2 counted twice in the assessment | Fixed |
 | [KI-094](#ki-094) | Azure: os_disk disk_size_gb out of range (0 - 4095) | Fixed |
 | [KI-095](#ki-095) | RVTools: 0% utilization although the export has usage | By design |
+| [KI-096](#ki-096) | Oracle: 400-LimitExceeded launching E4.Flex machines | Fixed |
+| [KI-097](#ki-097) | Oracle: machines behind the public load balancer can't reach the internet | Fixed |
+| [KI-098](#ki-098) | Oracle: the public load balancer times out | Fixed |
+| [KI-099](#ki-099) | Oracle: SSH open to the internet on every subnet | Fixed |
+| [KI-100](#ki-100) | Oracle: a machine doesn't answer on its port although its security group allows it | By design |
 
 ---
 
@@ -440,6 +445,48 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** Azure adds defaults the template doesn't state; what-if reports them.
 - **What to do:** nothing. Deploying again changed nothing on 27 Nov 2026: same machines, load balancer still serving.
 - **Status:** By design.
+
+## Oracle Cloud
+
+### KI-096
+**Oracle: 400-LimitExceeded launching E4.Flex machines.**
+
+- **Message:** `Error: 400-LimitExceeded, The limit for this tenancy has been exceeded.` … `Suggestion: Request a service limit increase for this resource Core Instance`, on `LaunchInstance`.
+- **Cause:** most sizes were VM.Standard.E4.Flex, and a new tenancy's `standard-e4-core-count` is 0. Its E5 limit was 13 cores.
+- **Fix:** every size is VM.Standard.E5.Flex, the current generation. Check yours with `oci limits value list --service-name compute --compartment-id <tenancy>`.
+- **Status:** Fixed (ADR 0103). Seen 28 Nov 2026.
+
+### KI-097
+**Oracle: machines behind the public load balancer can't reach the internet.**
+
+- **Symptom:** the web machines' Oracle Cloud Agent reports no plugins; the private machines' report running.
+- **Cause:** they were in a public subnet without a public address. Its route goes to the internet gateway, which only carries traffic for machines that have one. AWS had the same (ADR 0095).
+- **Fix:** as on AWS, a machine behind a public load balancer goes in a private subnet and out through NAT, which is planned whenever there is one. **An existing deployment replaces those machines** on its next apply.
+- **Status:** Fixed (ADR 0103). Seen 28 Nov 2026.
+
+### KI-098
+**Oracle: the public load balancer times out.**
+
+- **Symptom:** `curl http://<load balancer address>/` times out; nothing connects on port 80.
+- **Cause:** the load balancer had no security group, and its subnet had only Oracle's default security list, which lets in SSH and ICMP.
+- **Fix:** each load balancer gets its own security group letting in its listener ports, from anywhere if public, from the network if internal.
+- **Status:** Fixed (ADR 0103). Seen 28 Nov 2026.
+
+### KI-099
+**Oracle: SSH open to the internet on every subnet.**
+
+- **Symptom:** the network's "Default Security List" allows TCP 22 from `0.0.0.0/0`, whatever the security groups say.
+- **Cause:** Oracle creates it with every network, and every subnet used it.
+- **Fix:** the generated code manages it (`oci_core_default_security_list`): all traffic out, nothing in but the ICMP path MTU discovery needs. What reaches a machine is decided by its security group alone.
+- **Status:** Fixed (ADR 0103). Seen 28 Nov 2026.
+
+### KI-100
+**Oracle: a machine doesn't answer on its port although its security group allows it.**
+
+- **Symptom:** the load balancer marks an Ubuntu or Oracle Linux machine unhealthy; its security group allows the port.
+- **Cause:** Oracle's own Ubuntu and Oracle Linux images run a host firewall (iptables or firewalld) that lets in only SSH.
+- **What to do:** open the application's port on the machine, as you would on-premises, e.g. `iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT` and save it. The README says so.
+- **Status:** By design. Seen 28 Nov 2026.
 
 ## Any cloud
 

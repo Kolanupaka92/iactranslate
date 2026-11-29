@@ -23,7 +23,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
-| [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | No |
+| [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28 Nov 2026 (ADR 0103) |
 | [MOP-DO-TF](#mop-do-tf--digitalocean-with-terraform) | DigitalOcean | Terraform / OpenTofu | No |
 | [MOP-NTNX-TF](#mop-ntnx-tf--nutanix-ahv-with-terraform) | Nutanix AHV | Terraform / OpenTofu | No |
 | [MOP-PVE-TF](#mop-pve-tf--proxmox-ve-with-terraform) | Proxmox VE | Terraform / OpenTofu | No |
@@ -254,14 +254,17 @@ These apply to every MOP below.
 
 ## MOP-OCI-TF — Oracle Cloud with Terraform
 
-**Run for real:** no.
+**Run for real:** yes, 31 resources in us-ashburn-1 on 28 Nov 2026, on a Free Tier trial (ADR 0103).
 
-1. Create an API signing key for your user (Console → My profile → API keys). Note tenancy OCID, user OCID, fingerprint and the private key path.
-2. Set `tenancy_ocid`, `user_ocid`, `fingerprint`, `private_key_path`, `compartment_id`, `region` and `admin_ssh_public_key` in `terraform.tfvars`.
-3. Machines are sized in OCPUs, two vCPUs each (ADR 0088). Check your OCPU limits for the shape families in the plan (E4.Flex, E5.Flex).
-4. `terraform init`, `plan -out`, read, `apply`.
-5. Boot volumes are at least 50 GB, or the image's own size if larger (ADR 0089). SUSE machines get Oracle Linux 9 (ADR 0093).
-6. `terraform destroy`; list instances, boot volumes and block volumes in the compartment.
+1. **API key.** Console → My profile → API keys → Add API key → Generate API key pair. Save the private key as `~/.oci/oci_api_key.pem` (`chmod 600`), paste the configuration file preview into `~/.oci/config` and point its `key_file` at the key. Install the CLI (`pip install oci-cli`) and check: `oci iam region-subscription list`.
+2. **A compartment for it,** so it can be shown empty afterwards: `oci iam compartment create --compartment-id <tenancy> --name <name> --description ...`.
+3. **Set** `tenancy_ocid`, `user_ocid`, `fingerprint`, `private_key_path` (from `~/.oci/config`), `compartment_id`, `region` and `admin_ssh_public_key` in a `*.auto.tfvars` file kept out of git.
+4. **Check your limits.** Every machine is VM.Standard.E5.Flex, sized in OCPUs of two vCPUs (ADR 0088, 0103): `oci limits value list --service-name compute --compartment-id <tenancy> --all`, look at `standard-e5-core-count` per availability domain. A new tenancy's E4 limit is 0 ([KI-096](known-issues.md#ki-096)). One NAT gateway per tenancy on a trial.
+5. **`init`, `plan -out`, read, `apply`.** About 6 minutes; Windows takes longest. Plan again: "No changes".
+6. **Open your ports on the machines.** Oracle's Ubuntu and Oracle Linux images let in only SSH ([KI-100](known-issues.md#ki-100)). Every machine is private; machines behind the public load balancer go out through NAT ([KI-097](known-issues.md#ki-097)). Windows passwords: `oci compute instance get-windows-initial-credentials`.
+7. **Check:** the load balancer's address serves each web machine; `oci lb backend-set-health get` is OK. Its health check runs every 30 seconds and needs 3 failures, so a stopped machine leaves it after 1½ to 2½ minutes.
+8. Boot volumes are at least 50 GB, or the image's own size if larger (ADR 0089). Red Hat machines get Oracle Linux, SUSE ones Oracle Linux 9 (ADR 0093). All machines go in the first availability domain; edit `availability_domain` to spread them.
+9. **`destroy`, then prove it's empty:** list instances, boot volumes (per availability domain), block volumes, networks, load balancers and public addresses in the compartment, delete any console captures you made, then delete the compartment. `oci search resource structured-search` lags behind by some minutes.
 
 ## MOP-DO-TF — DigitalOcean with Terraform
 

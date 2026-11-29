@@ -59,11 +59,13 @@ is silently falling back to local state.
 2. **Images resolve automatically** to the latest matching platform image (`data
    "oci_core_images"` in `images.tf`) — nothing to fill in. RHEL/Amazon Linux source VMs map to
    Oracle Linux, the closest binary-compatible OCI platform image.
-3. **Set your SSH key.** `admin_ssh_public_key` for Linux instances. Windows instances get an
+3. **Set your SSH key.** `admin_ssh_public_key` for Linux instances. Oracle's
+   Ubuntu and Oracle Linux images run a host firewall that lets in only SSH: open
+   your application's ports on each machine, as on-premises. Windows instances get an
    auto-generated initial password, retrievable after launch with
    `oci compute instance get-windows-initial-credentials --instance-id <ocid>`.
-4. **Review sizing.** Shapes are Flex (E4.Flex general-purpose, E5.Flex
-   memory-heavy) sized to fit each source VM's vCPU and memory. One OCPU is two
+4. **Review sizing.** Every machine is VM.Standard.E5.Flex, the shape a
+   new tenancy can run (its E4 limit is 0), sized to fit each source VM's vCPU and memory. One OCPU is two
    vCPUs, so `ocpus` is half the vCPU count. Adjust
    `shape_config` in `compute.tf` if needed.
 5. **Review networking.** A VCN (`{{ network.vpc_cidr }}`) with public/private subnets, per-tier

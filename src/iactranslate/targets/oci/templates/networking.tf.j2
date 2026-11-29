@@ -11,6 +11,36 @@ resource "oci_core_vcn" "main" {
   })
 }
 
+# Oracle's default security list lets SSH in from anywhere, on every subnet. This
+# one lets nothing in but the ICMP that path MTU discovery needs: what reaches a
+# machine is decided by its security group alone (ADR 0103). All traffic out.
+resource "oci_core_default_security_list" "main" {
+  manage_default_resource_id = oci_core_vcn.main.default_security_list_id
+  display_name               = "${var.project_name}-default"
+
+  egress_security_rules {
+    destination = "0.0.0.0/0"
+    protocol    = "all"
+  }
+
+  ingress_security_rules {
+    source   = "0.0.0.0/0"
+    protocol = "1"
+    icmp_options {
+      type = 3
+      code = 4
+    }
+  }
+
+  ingress_security_rules {
+    source   = "{{ network.vpc_cidr }}"
+    protocol = "1"
+    icmp_options {
+      type = 3
+    }
+  }
+}
+
 {% if network.internet_gateway %}
 resource "oci_core_internet_gateway" "main" {
   compartment_id = var.compartment_id

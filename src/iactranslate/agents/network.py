@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
+from ..graph import PRIVATE_BEHIND_PUBLIC_LB
 from ..landing_zone import LandingZone, carve_subnets
 from ..models import (
     ComputePlan,
@@ -153,8 +154,9 @@ def plan_network(
 
     load_balancers = _plan_load_balancers(compute, security_groups)
     needs_private = any(c.subnet_tier == SubnetTier.PRIVATE for c in compute) or (
-        # On AWS, machines behind a public load balancer are private (ADR 0095).
-        target.name == "aws" and any(lb.internet_facing for lb in load_balancers)
+        # On AWS and Oracle, machines behind a public load balancer are private
+        # (ADR 0095, ADR 0103).
+        target.name in PRIVATE_BEHIND_PUBLIC_LB and any(lb.internet_facing for lb in load_balancers)
     )
     return NetworkPlan(
         vpc_cidr=vpc_cidr,

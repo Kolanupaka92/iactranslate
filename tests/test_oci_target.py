@@ -36,7 +36,7 @@ def test_oci_capabilities_are_honest():
 def test_oci_catalog_shape_names_are_unique_and_flex():
     names = OCI.instance_names()
     assert len(names) == len(set(names))
-    assert all(n.startswith("VM.Standard.E4.Flex-") or n.startswith("VM.Standard.E5.Flex-") for n in names)
+    assert all(n.startswith("VM.Standard.E5.Flex-") for n in names)  # a new tenancy has no E4 (ADR 0103)
 
 
 def _block(compute, c):
@@ -59,8 +59,8 @@ def test_oci_for_each_rows_are_in_ocpus(rvtools_path):
 
 
 def test_every_shape_is_one_oracle_sells():
-    limit = {"E4.Flex": 64, "E5.Flex": 126}
-    price = {"E4.Flex": (0.025, 0.0015), "E5.Flex": (0.03, 0.002)}  # Oracle's list, per OCPU and GB
+    limit = {"E5.Flex": 126}
+    price = {"E5.Flex": (0.03, 0.002)}  # Oracle's list, per OCPU and GB
     for name in OCI.instance_names():
         spec = OCI.spec_of(name)
         ocpu, gb = (int(n) for n in name.split("-")[1].split("x"))
@@ -90,7 +90,7 @@ def test_oci_database_tier_prefers_e5_flex(rvtools_path):
     assert db
     for c in db:
         spec = OCI.spec_of(c.instance_type)
-        assert spec.family in ("E5.Flex", "E4.Flex")  # E5 preferred; E4 fallback if nothing fits
+        assert spec.family == "E5.Flex"
 
 
 def test_oci_renders_vcn_and_nsg_resources(rvtools_path):
