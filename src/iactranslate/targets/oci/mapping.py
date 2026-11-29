@@ -94,6 +94,9 @@ def image_key(os_string: Optional[str]) -> str:
         return "ubuntu-22.04"
     if "suse" in s or "sles" in s:
         return "oracle-linux-9"
+    # Oracle Linux on Oracle Cloud stays Oracle Linux; it fell through to Ubuntu (ADR 0108).
+    if "oracle linux" in s or "oracle enterprise linux" in s:
+        return "oracle-linux-9"
     if "centos" in s:
         return "centos-7"
     return "ubuntu-22.04"

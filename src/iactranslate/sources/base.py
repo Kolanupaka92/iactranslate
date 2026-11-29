@@ -115,8 +115,8 @@ def sheet_names(path: str) -> List[str]:
         return []
 
 
-def headers(path: str) -> List[str]:
-    """Lower-cased column headers of a CSV or the first sheet of an .xlsx."""
+def raw_headers(path: str) -> List[str]:
+    """Column headers as written: case is how `AllocatedProcessorCoreCount` splits into words."""
     try:
         if is_csv(path):
             df = pd.read_csv(path, nrows=0)
@@ -124,9 +124,14 @@ def headers(path: str) -> List[str]:
             df = pd.read_excel(path, nrows=0, engine="openpyxl")
         else:
             return []
-        return [str(c).strip().lower() for c in df.columns]
+        return [str(c).strip() for c in df.columns]
     except Exception:  # noqa: BLE001
         return []
+
+
+def headers(path: str) -> List[str]:
+    """Lower-cased column headers of a CSV or the first sheet of an .xlsx."""
+    return [h.lower() for h in raw_headers(path)]
 
 
 def any_header_contains(hdrs: List[str], needles: List[str]) -> bool:

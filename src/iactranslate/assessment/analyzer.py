@@ -12,6 +12,7 @@ from typing import Callable, Dict, List, Tuple
 
 from ..display import plural
 from ..models import NormalizedVM
+from ..replatform import without_os_vendors
 from .models import (
     SEVERITY_WEIGHT,
     Finding,
@@ -217,7 +218,7 @@ def _check_licensing(vms: List[NormalizedVM]) -> List[Finding]:
             affected=win,
         ))
     for match, label in _DB_HINTS:
-        hit = [v.vm_name for v in vms if match in _os_or_blank(v)]
+        hit = [v.vm_name for v in vms if match in without_os_vendors(_os_or_blank(v))]
         if hit:
             findings.append(Finding(
                 id=f"db-licensing-{re.sub(r'[^a-z0-9]+', '-', label.lower()).strip('-')}",
@@ -282,7 +283,38 @@ def _check_duplicate_names(vms: List[NormalizedVM]) -> List[Finding]:
     )]
 
 
+# More memory per vCPU than any machine any cloud sells (the largest are about
+# 56 GiB a vCPU). A real Google Migration Center file wrote MiB in its
+# `MemoryGiB` column: 4 vCPU and "32768" GiB (ADR 0108).
+_MAX_GIB_PER_VCPU = 128
+
+
+def _check_memory_unit(vms: List[NormalizedVM]) -> List[Finding]:
+    odd = [v for v in vms if v.cpu and v.memory_gib / v.cpu > _MAX_GIB_PER_VCPU]
+    if not odd:
+        return []
+    e = odd[0]
+    return [Finding(
+        id="memory-unit-suspect",
+        category="data-quality",
+        severity=Severity.HIGH,
+        title=f"Memory looks like the wrong unit: {plural(len(odd), 'machine')}",
+        detail=(
+            f"{plural(len(odd), 'machine')} {'has' if len(odd) == 1 else 'have'} more than "
+            f"{_MAX_GIB_PER_VCPU} GiB per vCPU, more than any machine sold (e.g. {e.vm_name}: {e.cpu} vCPU, "
+            f"{e.memory_gib:,.0f} GiB). The memory column probably holds MiB but is read as GiB; "
+            "every size and estimate for these machines is wrong until it is fixed."
+        ),
+        recommendation=(
+            "Check the export. If the values are MiB, translate with --map memory_mib=<the column> "
+            "(and the other columns), or correct the export."
+        ),
+        affected=[v.vm_name for v in odd],
+    )]
+
+
 _CHECKS: List[Callable[[List[NormalizedVM]], List[Finding]]] = [
+    _check_memory_unit,
     _check_powered_off,
     _check_missing_os,
     _check_legacy_os,
@@ -301,6 +333,7 @@ _EXCLUDED_WHY = {
     "template": "templates are images to clone from, not running machines",
     "SRM placeholder": "SRM placeholders stand in for VMs protected at another site",
     "no name": "rows with no VM name cannot be told apart or named in the cloud",
+    "unknown size": "their instance size is not one this tool can read, and no vCPU or memory column says it",
 }
 
 
@@ -308,6 +341,7 @@ _EXCLUDED_NOUN = {
     "template": ("template",),
     "SRM placeholder": ("SRM placeholder",),
     "no name": ("VM with no name", "VMs with no name"),
+    "unknown size": ("machine of unknown size", "machines of unknown size"),
 }
 
 
@@ -320,7 +354,7 @@ def _check_excluded(excluded: Dict[str, List[str]]) -> List[Finding]:
         findings.append(Finding(
             id=f"excluded-{re.sub(r'[^a-z0-9]+', '-', reason.lower()).strip('-')}",
             category="data-quality",
-            severity=Severity.MEDIUM if reason == "no name" else Severity.LOW,
+            severity=Severity.MEDIUM if reason in ("no name", "unknown size") else Severity.LOW,
             title=f"Left out of the estate: {plural(len(names), *_EXCLUDED_NOUN.get(reason, (reason,)))}",
             detail=(
                 f"{plural(len(names), 'row')} in the export {'is' if len(names) == 1 else 'are'} "
@@ -329,6 +363,8 @@ def _check_excluded(excluded: Dict[str, List[str]]) -> List[Finding]:
             recommendation=(
                 "Give these VMs names in vCenter and export again if they are needed."
                 if reason == "no name" else
+                "Add vCPU and memory columns for these machines, or check the size name."
+                if reason == "unknown size" else
                 "Nothing to do unless one of these is really a machine to migrate."
             ),
             affected=names,

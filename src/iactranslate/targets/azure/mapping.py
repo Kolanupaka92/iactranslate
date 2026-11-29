@@ -97,6 +97,8 @@ def image_key(os_string: Optional[str]) -> str:
         return "ubuntu-22.04"
     if "suse" in s or "sles" in s:
         return "sles-15"
-    if "centos" in s:
+    # Oracle Linux is Red Hat compatible, as CentOS is: it gets the same image.
+    # It fell through to the default and became Ubuntu or Amazon Linux (ADR 0108).
+    if "centos" in s or "oracle linux" in s or "oracle enterprise linux" in s:
         return "centos-7"
     return "ubuntu-22.04"

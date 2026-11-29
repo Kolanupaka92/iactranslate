@@ -142,7 +142,10 @@ def _clean_str(value: object) -> Optional[str]:
 # Quotes and backslashes break out of string literals in HCL, Python
 # (Pulumi/CDK), JSON (CloudFormation) and YAML (Kubernetes); backticks and
 # `$(` are shell substitution; angle brackets matter in HTML reports.
-_UNSAFE_IN_GENERATED_CODE = re.compile(r"""[\x00-\x1f\x7f"'\\`<>{}]|\$\(""")
+# Square brackets, `|` and `://` make a Markdown link or break a table in the
+# generated README and documents: a name like `[Verify](https://phish...)`
+# became a clickable link (ADR 0108). No hostname has them.
+_UNSAFE_IN_GENERATED_CODE = re.compile(r"""[\x00-\x1f\x7f"'\\`<>{}\[\]|]|\$\(|://""")
 
 
 def sanitize_identifier(value: str) -> str:
@@ -174,6 +177,8 @@ def sanitize_identifier(value: str) -> str:
     # Collapse the runs of dashes a substitution can leave behind, then trim
     # dashes and spaces together so neither can strand the other.
     cleaned = re.sub(r"-{2,}", "-", cleaned).strip("- ")
+    # A leading = + @ makes a spreadsheet cell a formula (=HYPERLINK phishing).
+    cleaned = cleaned.lstrip("=+@- ")
     return cleaned or "unnamed"
 
 

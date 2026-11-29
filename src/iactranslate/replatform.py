@@ -16,6 +16,7 @@ services would help and *what* to weigh, and stops there. No AI, deterministic.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
@@ -96,10 +97,20 @@ class ReplatformReport(BaseModel):
     notes: List[str] = Field(default_factory=list)
 
 
+# Oracle's operating systems are not Oracle Database: "Oracle Linux 7" in a real
+# Azure Migrate file was flagged for database licensing (ADR 0108).
+_NOT_A_DATABASE = re.compile(r"oracle\s+(enterprise\s+)?(linux|solaris|vm)|\bol\s?\d")
+
+
+def without_os_vendors(text: str) -> str:
+    """The text with operating-system names that look like database names taken out."""
+    return _NOT_A_DATABASE.sub(" ", text.lower())
+
+
 def _haystack(vm_name: str, vm: Optional[NormalizedVM]) -> str:
     parts = [vm_name]
     if vm is not None:
-        parts += [vm.hostname or "", vm.os or ""]
+        parts += [vm.hostname or "", without_os_vendors(vm.os or "")]
     return " ".join(parts).lower()
 
 
