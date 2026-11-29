@@ -29,6 +29,9 @@ def _vm(cpu, mem, name="big", os="Ubuntu 22.04", **kw):
 
 
 def _plan(target, *vms, **kw):
+    # DigitalOcean sells every size of its catalog in nyc1, not in nyc3, its default (ADR 0107).
+    if target == "digitalocean":
+        kw.setdefault("region", "nyc1")
     return build_migration_plan(list(vms), "acme", get_target(target), **kw)
 
 

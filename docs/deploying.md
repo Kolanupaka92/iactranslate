@@ -24,7 +24,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28–29 Nov 2026 (ADR 0103–0105) |
-| [MOP-DO-TF](#mop-do-tf--digitalocean-with-terraform) | DigitalOcean | Terraform / OpenTofu | No |
+| [MOP-DO-TF](#mop-do-tf--digitalocean-with-terraform) | DigitalOcean | Terraform / OpenTofu | Yes, 29 Nov 2026 (ADR 0107) |
 | [MOP-NTNX-TF](#mop-ntnx-tf--nutanix-ahv-with-terraform) | Nutanix AHV | Terraform / OpenTofu | No |
 | [MOP-PVE-TF](#mop-pve-tf--proxmox-ve-with-terraform) | Proxmox VE | Terraform / OpenTofu | No |
 | [MOP-K8S](#mop-k8s--kubernetes-with-kubevirt) | Kubernetes (KubeVirt) | kubectl | No |
@@ -272,12 +272,15 @@ These apply to every MOP below.
 
 ## MOP-DO-TF — DigitalOcean with Terraform
 
-**Run for real:** no.
+**Run for real:** yes, 13 resources in nyc1 on 29 Nov 2026, on a new account (ADR 0107).
 
-1. Create a personal access token (API → Tokens). Supply it from the environment: `export TF_VAR_do_token=...`.
-2. Upload your SSH key and set `ssh_key_fingerprints` in `terraform.tfvars`.
-3. DigitalOcean has no Windows images. Windows machines in the plan are marked "OS FAMILY CHANGED" and will not run as they are (ADR 0023).
-4. `terraform init`, `plan -out`, read, `apply`; `terraform destroy`; `doctl compute droplet list` to confirm.
+1. **Token.** API → Generate New Token, with an expiry. Supply it from the environment only: `export TF_VAR_do_token=...`. Nothing in `terraform.tfvars` may set it: a value there wins over the environment ([KI-106](known-issues.md#ki-106)).
+2. **SSH key.** Upload yours (Settings → Security → SSH Keys) and set `ssh_key_fingerprints` in a `*.auto.tfvars` file. No firewall opens SSH; use the Droplet console.
+3. **Pick the region with the sizes in mind.** Dedicated-CPU sizes (`c-`, `g-`, `m-`) are sold in blr1, lon1, nyc1, sfo2 and sfo3, not in nyc3, the default; there a database or cache goes on a shared CPU and its reason says so ([KI-107](known-issues.md#ki-107)). A new account was offered nothing over 8 vCPU / 32 GiB ([KI-110](known-issues.md#ki-110)): `curl -H "Authorization: Bearer $TF_VAR_do_token" https://api.digitalocean.com/v2/sizes`.
+4. DigitalOcean has no Windows images. Windows machines in the plan are marked "OS FAMILY CHANGED" and will not run as they are (ADR 0023). Red Hat becomes Rocky Linux 9.
+5. **`init`, `plan -out`, read, `apply`.** About 2 minutes. Plan again: "No changes".
+6. **Check:** every Droplet has a public address, so check each one from outside: only SSH-less web ports on web Droplets, and those only through the load balancer ([KI-108](known-issues.md#ki-108)); app and database Droplets closed. The load balancer sends traffic once a Droplet has passed 5 health checks 10 seconds apart. There is no run-command: put test scripts in `user_data`.
+7. **`destroy`, then prove it's empty:** list droplets, load balancers, firewalls, volumes, tags and keys through the API. If the VPC was the region's first, DigitalOcean made it the default and refuses to delete it (`403 Can not delete default VPCs`, [KI-109](known-issues.md#ki-109)); it costs nothing.
 
 ## MOP-NTNX-TF — Nutanix AHV with Terraform
 

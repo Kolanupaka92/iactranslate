@@ -114,5 +114,6 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0104](0104-oracle-second-round.md) | Oracle, second round: data volumes of at least 50 GB, machines across availability domains; internal load balancer, Windows and `for_each` proven | Accepted |
 | [0105](0105-oracle-remote-state-and-https.md) | Oracle: remote state in Object Storage (endpoint, region and locking written), HTTPS passed through the load balancer | Accepted |
 | [0106](0106-azure-last-gaps.md) | Azure: Windows behind the internal load balancer and a machine with its own address proven; SSH key must be RSA | Accepted |
+| [0107](0107-first-real-digitalocean-deployment.md) | First real DigitalOcean deployment: secrets from the environment only, sizes chosen by region, load-balanced droplets reachable only through it | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

@@ -18,10 +18,10 @@ variable "nutanix_username" {
 }
 
 variable "nutanix_password" {
-  description = "Prism Central password. Set before `terraform apply`."
+  description = "Prism Central password. From TF_VAR_nutanix_password."
   type        = string
   sensitive   = true
-  default     = "REPLACE_ME_PASSWORD"
+  # No default: from the environment, TF_VAR_nutanix_password (ADR 0107).
 }
 
 variable "nutanix_insecure" {

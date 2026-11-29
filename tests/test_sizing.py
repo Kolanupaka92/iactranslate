@@ -66,7 +66,8 @@ def test_a_machine_that_is_exactly_a_catalog_size_stays_that_size(target):
     for name in t.instance_names():
         spec = t.spec_of(name)
         vm = NormalizedVM(vm_name="x", cpu=spec.vcpu, memory_gib=spec.memory_gib, os="Ubuntu 22.04")
-        c = build_migration_plan([vm], "p", t).compute[0]
+        region = "nyc1" if target == "digitalocean" else ""  # where it sells every size (ADR 0107)
+        c = build_migration_plan([vm], "p", t, region=region).compute[0]
         assert not c.undersized
         assert t.spec_of(c.instance_type).on_demand_usd_hr <= spec.on_demand_usd_hr
 
@@ -86,7 +87,8 @@ def test_cpu_usage_never_raises_the_memory(target):  # it used to add 54% to it
     t = get_target(target)
     plain = NormalizedVM(vm_name="x", cpu=8, memory_gib=32, os="Ubuntu 22.04")
     measured = plain.model_copy(update={"cpu_util_pct": 30.0})
-    a, b = (build_migration_plan([v], "p", t).compute[0] for v in (plain, measured))
+    region = "nyc1" if target == "digitalocean" else ""  # where it sells every size (ADR 0107)
+    a, b = (build_migration_plan([v], "p", t, region=region).compute[0] for v in (plain, measured))
     assert b.memory_gib >= 32
     assert b.estimated_monthly_cost_usd <= a.estimated_monthly_cost_usd
 

@@ -59,9 +59,14 @@ def effective_demand(vm: NormalizedVM) -> Demand:
     return Demand(vcpu, memory, vcpu_headroom, memory_headroom, right_sized=vm.has_utilization)
 
 
-def fit(target: Target, demand: Demand, steady_cpu: bool = False) -> InstanceSpec:
-    """Cheapest size with room for the headroom; without it when none has."""
-    spec = target.smallest_fit(demand.target_vcpu, demand.target_memory_gib, steady_cpu)
+def fit(target: Target, demand: Demand, steady_cpu: bool = False, region: Optional[str] = None) -> InstanceSpec:
+    """Cheapest size with room for the headroom; without it when none has.
+
+    A target whose sizes differ by region (`offered_in`) is told the region, so
+    it never picks one that region doesn't sell (ADR 0107).
+    """
+    where = {"region": region} if region and hasattr(target, "offered_in") else {}
+    spec = target.smallest_fit(demand.target_vcpu, demand.target_memory_gib, steady_cpu, **where)
     if is_undersized(spec, demand.target_vcpu, demand.target_memory_gib):
-        spec = target.smallest_fit(demand.vcpu, demand.memory_gib, steady_cpu)
+        spec = target.smallest_fit(demand.vcpu, demand.memory_gib, steady_cpu, **where)
     return spec

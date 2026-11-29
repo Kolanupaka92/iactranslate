@@ -12,10 +12,10 @@ variable "proxmox_endpoint" {
 }
 
 variable "proxmox_api_token" {
-  description = "API token as user@realm!tokenid=secret. Set before `terraform apply`."
+  description = "API token as user@realm!tokenid=secret. From TF_VAR_proxmox_api_token."
   type        = string
   sensitive   = true
-  default     = "REPLACE_ME_API_TOKEN"
+  # No default: from the environment, TF_VAR_proxmox_api_token (ADR 0107).
 }
 
 variable "proxmox_insecure" {

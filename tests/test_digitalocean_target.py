@@ -31,7 +31,7 @@ def test_digitalocean_capabilities_are_honest():
 def test_digitalocean_catalog_uses_real_stable_slugs():
     names = DO.instance_names()
     assert len(names) == len(set(names))
-    assert all(n.startswith(("s-", "g-", "m-")) for n in names)
+    assert all(n.startswith(("s-", "c-", "g-", "m-")) for n in names)
 
 
 def test_digitalocean_renders_droplet_and_vpc_resources(rvtools_path):
@@ -139,3 +139,53 @@ def test_api_digitalocean_flow(rvtools_path):
     assert r.status_code == 200, r.text
     assert r.json()["result"]["vm_count"] == 7
     assert client.get(f"/projects/{pid}/download").status_code == 200
+
+
+# --- the first real deployment (ADR 0107) ------------------------------------------------
+
+import re  # noqa: E402
+
+import pytest  # noqa: E402
+
+from iactranslate.models import NormalizedVM  # noqa: E402
+from iactranslate.renderers import render  # noqa: E402
+from iactranslate.targets import get_target  # noqa: E402
+
+
+def _web(*names, region="nyc1"):
+    vms = [NormalizedVM(vm_name=n, cpu=1, memory_gib=2, os="Ubuntu 22.04") for n in names]
+    return build_migration_plan(vms, "dotest", DO, region=region)
+
+
+@pytest.mark.parametrize("cloud,var", [
+    ("digitalocean", "do_token"), ("nutanix", "nutanix_password"), ("proxmox", "proxmox_api_token")])
+def test_a_secret_comes_from_the_environment_only(cloud, var):
+    # A placeholder in terraform.tfvars won over TF_VAR_do_token: "401 Unable to authenticate you"
+    t = get_target(cloud)
+    files = render("terraform", build_migration_plan([NormalizedVM(vm_name="web-01", cpu=1, memory_gib=2,
+                                                                   os="Ubuntu 22.04")], "p", t), t)
+    assert not re.search(rf"^{var}\s*=", files["terraform.tfvars"], re.M)
+    assert f"export TF_VAR_{var}=" in files["terraform.tfvars"]
+    block = re.search(rf'variable "{var}" \{{(.*?)^}}', files["variables.tf"], re.S | re.M).group(1)
+    assert "default" not in block.replace("# No default", "") and "sensitive   = true" in block
+
+
+def test_load_balanced_droplets_take_web_traffic_from_the_load_balancer_only():
+    plan = _web("prod-web-01", "prod-web-02")
+    fw = re.search(r'resource "digitalocean_firewall" "web_fw" \{(.*?)^}', render("terraform", plan, DO)["security.tf"],
+                   re.S | re.M).group(1)
+    rules = re.findall(r"inbound_rule \{(.*?)\n  }", fw, re.S)
+    assert rules and all("source_load_balancer_uids = [digitalocean_loadbalancer.production_web_lb.id]" in r
+                         for r in rules)
+    assert "0.0.0.0/0" not in "".join(rules)
+
+
+def test_a_droplet_with_no_load_balancer_stays_open_to_the_internet():
+    fw = render("terraform", _web("prod-web-01"), DO)["security.tf"]
+    assert '"0.0.0.0/0"' in fw and "source_load_balancer_uids" not in fw
+
+
+@pytest.mark.parametrize("region,size", [("nyc1", "c-2"), ("nyc3", "s-1vcpu-2gb"), ("sfo3", "c-2")])
+def test_a_database_gets_a_size_its_region_sells(region, size):
+    vm = NormalizedVM(vm_name="prod-db-01", cpu=1, memory_gib=2, os="Ubuntu 22.04")
+    assert build_migration_plan([vm], "p", DO, region=region).compute[0].instance_type == size

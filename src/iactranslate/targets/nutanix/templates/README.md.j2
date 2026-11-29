@@ -66,9 +66,10 @@ terraform init -backend-config=backend.hcl
 
 ## Before you apply
 
-1. **Prism Central credentials.** Fill in `prism_central_endpoint`, `nutanix_username` and
-   `nutanix_password` in `terraform.tfvars` (or `TF_VAR_*`). The user needs VM and network
-   management rights on the target cluster.
+1. **Prism Central credentials.** Fill in `prism_central_endpoint` and `nutanix_username`
+   in `terraform.tfvars`; supply the password from the environment,
+   `export TF_VAR_nutanix_password=...`, never in the file (a value there wins over the
+   environment). The user needs VM and network management rights on the target cluster.
 2. **Cluster name.** `cluster_name` must match the cluster as shown in Prism Central.
 3. **VLAN ids.** Each generated subnet declares its address range; the VLAN it rides on is
    your network team's to assign. Set `vlan_id_*` in `terraform.tfvars`. Address arithmetic

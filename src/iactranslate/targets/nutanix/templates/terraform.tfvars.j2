@@ -2,7 +2,8 @@
 project_name           = "{{ project_slug }}"
 prism_central_endpoint = "REPLACE_ME_PRISM_CENTRAL"
 nutanix_username       = "REPLACE_ME_USERNAME"
-nutanix_password       = "REPLACE_ME_PASSWORD"
+# nutanix_password is a secret: supply it from the environment, never this file, which
+# would win over it (ADR 0107): export TF_VAR_nutanix_password=...
 cluster_name           = "{{ region }}"
 
 # VLAN ids — assign the ones your network team allocated:

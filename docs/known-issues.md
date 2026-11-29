@@ -89,6 +89,11 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-103](#ki-103) | Oracle state: NoSuchBucket for a bucket that exists | By design |
 | [KI-104](#ki-104) | Oracle state: SignatureDoesNotMatch, the secret key could not be found | By design |
 | [KI-105](#ki-105) | Azure: the provided ssh-ed25519 SSH key is not supported | Fixed |
+| [KI-106](#ki-106) | DigitalOcean: 401 Unable to authenticate you, with the token exported | Fixed |
+| [KI-107](#ki-107) | DigitalOcean: a database size not sold in nyc3 | Fixed |
+| [KI-108](#ki-108) | DigitalOcean: web Droplets reachable around their load balancer | Fixed |
+| [KI-109](#ki-109) | DigitalOcean: 403 Can not delete default VPCs | By design |
+| [KI-110](#ki-110) | DigitalOcean: a new account isn't offered the larger sizes | By design |
 
 ---
 
@@ -533,6 +538,48 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** `aws_access_key_id` held the Customer Secret Key's OCID (`ocid1.credential...`). The access key is the 40-character hex value shown in the key list.
 - **What to do:** use the access key; `oci iam customer-secret-key list --user-id <user>` shows it as `id`. The secret is shown only once, when the key is made.
 - **Status:** By design. Seen 29 Nov 2026.
+## DigitalOcean
+
+### KI-106
+**DigitalOcean: 401 Unable to authenticate you, with the token exported.**
+
+- **Message:** `Error: Error creating VPC: POST https://api.digitalocean.com/v2/vpcs: 401 ... Unable to authenticate you`
+- **Cause:** the generated `terraform.tfvars` set `do_token = "REPLACE_ME_DO_TOKEN"`, and a value in that file wins over `TF_VAR_do_token`, which the MOP said to export. Nutanix (`nutanix_password`) and Proxmox (`proxmox_api_token`) had the same.
+- **Fix:** none of the three is in `terraform.tfvars` or has a default: they come from the environment only, and the README says so. A secret can no longer be written into a file that is often committed.
+- **Status:** Fixed (ADR 0107). Seen 29 Nov 2026.
+
+### KI-107
+**DigitalOcean: a database size not sold in nyc3.**
+
+- **Symptom:** a 1 vCPU, 2 GiB database was planned as `m-2vcpu-16gb` ($84 a month) in nyc3; the sizes API lists no `c-`, `g-` or `m-` size there.
+- **Cause:** the catalog had no small dedicated-CPU sizes and no notion of where each is sold.
+- **Fix:** `c-2`, `c-4`, `g-2vcpu-8gb` and `g-4vcpu-16gb` added, and each size's regions recorded from the API. In nyc1 that database is `c-2` ($42); in nyc3 it is on a shared CPU with a note naming the regions that sell dedicated ones.
+- **Status:** Fixed (ADR 0107). Seen 29 Nov 2026.
+
+### KI-108
+**DigitalOcean: web Droplets reachable around their load balancer.**
+
+- **Symptom:** a load-balanced web Droplet answered on port 80 at its own public address.
+- **Cause:** every Droplet has a public address, and the web firewall allowed 80 and 443 from `0.0.0.0/0`.
+- **Fix:** when every Droplet behind a firewall is behind a load balancer, those ports take traffic from the load balancer only (`source_load_balancer_uids`). Applied live: the Droplets were blocked directly, the load balancer still served both, the firewall changed in place.
+- **Status:** Fixed (ADR 0107). Seen 29 Nov 2026.
+
+### KI-109
+**DigitalOcean: 403 Can not delete default VPCs.**
+
+- **Message:** `Error: DELETE https://api.digitalocean.com/v2/vpcs/...: 403 ... Can not delete default VPCs`, at the end of `terraform destroy`.
+- **Cause:** the first VPC in a region becomes that region's default, and DigitalOcean doesn't delete a default VPC. Terraform can't make a VPC not the default.
+- **What to do:** nothing; it costs nothing. To remove it, make another VPC in that region the default, then delete it.
+- **Status:** By design. Seen 29 Nov 2026.
+
+### KI-110
+**DigitalOcean: a new account isn't offered the larger sizes.**
+
+- **Symptom:** the sizes API listed nothing over 8 vCPU / 32 GiB apart from GPUs; `m-8vcpu-64gb` and larger, and `g-16vcpu-64gb` and larger, were missing.
+- **Cause:** not known for certain; likely the limits of a new account.
+- **What to do:** check the sizes API before deploying machines that need them, and ask DigitalOcean support for a limit increase. The catalog keeps those sizes, taken to be where the other dedicated sizes are.
+- **Status:** By design. Seen 29 Nov 2026.
+
 ## Any cloud
 
 ### KI-091

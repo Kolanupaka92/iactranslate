@@ -19,7 +19,7 @@ from ..base import (
     smallest_fit,
 )
 from . import mapping
-from .catalog import INSTANCE_CATALOG, index
+from .catalog import DEDICATED_REGIONS, INSTANCE_CATALOG, KNOWN_REGIONS, index, offered_in
 
 
 class DigitalOceanTarget:
@@ -45,8 +45,22 @@ class DigitalOceanTarget:
         vcpu: float,
         memory_gib: float,
         steady_cpu: bool = False,
+        region: Optional[str] = None,
     ) -> InstanceSpec:
-        return smallest_fit(INSTANCE_CATALOG, vcpu, memory_gib, steady_cpu)
+        catalog = [i for i in INSTANCE_CATALOG if offered_in(i, region)]
+        return smallest_fit(catalog, vcpu, memory_gib, steady_cpu)
+
+    def offered_in(self, name: str, region: Optional[str]) -> bool:
+        """Whether a size can be made in a region: not every size is everywhere."""
+        spec = self._index.get(name)
+        return spec is None or offered_in(spec, region)
+
+    def regional_note(self, name: str, region: Optional[str], steady_cpu: bool) -> Optional[str]:
+        spec = self._index.get(name)
+        if steady_cpu and spec and spec.shared_cpu and region in KNOWN_REGIONS and region not in DEDICATED_REGIONS:
+            return (f"Dedicated-CPU sizes aren't offered in {region}, so this database or cache is on a "
+                    f"shared CPU; for dedicated, use {', '.join(sorted(DEDICATED_REGIONS))}.")
+        return None
 
     def spec_of(self, name: str) -> Optional[InstanceSpec]:
         return self._index.get(name)

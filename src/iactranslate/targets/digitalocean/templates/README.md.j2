@@ -71,20 +71,27 @@ is silently falling back to local state.
 
 ## Before you apply
 
-1. **Set your API token.** Fill in `do_token` in `terraform.tfvars` (or `TF_VAR_do_token`) —
-   generate one at API → Tokens in the DO control panel.
+1. **Set your API token from the environment:** `export TF_VAR_do_token=...` —
+   generate one at API → Tokens in the DO control panel. Never put it in
+   `terraform.tfvars`: a value there wins over the environment.
 2. **Upload an SSH key first.** DO Droplets are provisioned with SSH keys already known to
    your account, not an inline public key — upload yours (Settings → Security → SSH Keys),
    then list its fingerprint in `ssh_key_fingerprints`.
 3. **Images resolve automatically** to public image slugs (e.g. `ubuntu-22-04-x64`) in
    `compute.tf` — nothing to fill in.
 4. **Review sizing.** Droplet sizes were selected to fit each source VM's vCPU and memory;
-   databases and caches avoid shared-CPU `s-` sizes. Root disk size is bundled into
+   databases and caches avoid shared-CPU `s-` sizes where the region sells dedicated
+   ones (`c-`, `g-`, `m-`: blr1, lon1, nyc1, sfo2, sfo3, not nyc3). A new account may be
+   offered nothing over 8 vCPU / 32 GiB: check `doctl compute size list` or the sizes API. Root disk size is bundled into
    the Droplet size and isn't independently configurable — see `storage.tf` for extra volumes.
 5. **Review networking.** A VPC (`{{ network.vpc_cidr }}`) with tag-based firewalls is
    defined. DigitalOcean has no subnet or managed NAT gateway resources — every Droplet joins
    the VPC directly. Every Droplet gets a public IPv4 by default (DO has no flag to suppress
    it); "private" tier isolation comes from firewall rules, not from lacking a public IP.
+   Droplets behind a load balancer take their web ports from the load balancer only.
+6. **The first VPC in a region becomes its default,** and DigitalOcean won't delete a
+   default VPC: `terraform destroy` then ends with `403 Can not delete default VPCs`. It
+   costs nothing. To remove it, make another VPC in that region the default first.
 
 ## Deploy
 

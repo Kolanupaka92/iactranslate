@@ -14,10 +14,16 @@ from iactranslate.targets.base import InstanceSpec, smallest_fit
 PRICED = ["aws", "azure", "gcp", "oci", "digitalocean"]
 
 
-def _size(target, cpus, gib, name="prod-db-01"):
+# A region where every size of the target is sold. DigitalOcean's default, nyc3,
+# sells no dedicated CPU (ADR 0107): tested on its own below.
+_EVERY_SIZE = {"digitalocean": "nyc1"}
+
+
+def _size(target, cpus, gib, name="prod-db-01", region=None):
     vms = normalize([{"name": name, "cpus": cpus, "memory_mib": gib * 1024, "disks_mib": [20480],
                       "os": "Ubuntu Linux (64-bit)"}])
-    plan = build_migration_plan(vms, "x", get_target(target)).compute[0]
+    region = region or _EVERY_SIZE.get(target, "")
+    plan = build_migration_plan(vms, "x", get_target(target), region=region).compute[0]
     return plan, get_target(target).spec_of(plan.instance_type)
 
 
@@ -54,6 +60,18 @@ def test_nothing_steady_that_fits_is_cheaper(target, cpus, gib):
     assert spec.on_demand_usd_hr == min(
         o.on_demand_usd_hr for o in others
         if not o.shared_cpu and o.vcpu >= cpus and o.memory_gib >= gib)
+
+
+def test_on_digitalocean_a_database_gets_the_smallest_dedicated_size():
+    plan, spec = _size("digitalocean", 1, 2)
+    assert plan.instance_type == "c-2" and not spec.shared_cpu  # was m-2vcpu-16gb, 8x the memory
+
+
+def test_where_digitalocean_sells_no_dedicated_cpu_a_database_shares_and_is_told():
+    plan, spec = _size("digitalocean", 1, 2, region="nyc3")
+    assert plan.instance_type == "s-1vcpu-2gb" and spec.shared_cpu
+    assert "Dedicated-CPU sizes aren't offered in nyc3" in plan.reason and "nyc1" in plan.reason
+    assert _size("digitalocean", 6, 48, region="nyc3")[0].undersized  # nothing there holds it
 
 
 def test_a_web_server_may_still_share_cpu():

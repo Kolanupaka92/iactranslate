@@ -37,7 +37,7 @@ def _shortfall(demand, spec) -> Optional[str]:
 
 
 def _decision_reason(vm, demand, spec, tier, overridden: bool, suggested: str,
-                     too_small: bool = False) -> str:
+                     too_small: bool = False, not_offered: bool = False) -> str:
     """A human-readable explanation of why this instance/tier was chosen."""
     chosen = (
         f"{spec.name} ({spec.vcpu} vCPU / {spec.memory_gib:g} GiB)"
@@ -62,6 +62,8 @@ def _decision_reason(vm, demand, spec, tier, overridden: bool, suggested: str,
     reason = f"{basis}; {tier.value} tier."
     if too_small:
         reason += f" Guardrail: model suggestion '{suggested}' is smaller than the workload needs."
+    elif not_offered:
+        pass  # the regional note says why
     elif overridden:
         reason += f" Catalog guardrail: model suggestion '{suggested}' is not a real type."
     return reason
@@ -240,19 +242,28 @@ def build_compute_plans(
         # or one too small when the catalog has one that fits. Fall back to the
         # same demand model the provider should have used.
         suggested = target.spec_of(instance_type) if target.instance_exists(instance_type) else None
+        not_offered = suggested is not None and not getattr(target, "offered_in", lambda *_: True)(
+            instance_type, region)
+        if not_offered:
+            suggested = None  # not sold in this region (ADR 0107)
         too_small = suggested is not None and is_undersized(suggested, demand.vcpu, demand.memory_gib)
         overridden = suggested is None
         if suggested is None or too_small:
-            instance_type = fit(target, demand, steady_cpu=tier in STEADY_CPU_TIERS).name
+            instance_type = fit(target, demand, steady_cpu=tier in STEADY_CPU_TIERS, region=region).name
             too_small = too_small and instance_type != suggestion.instance_type
             overridden = overridden or too_small
 
         spec = target.spec_of(instance_type)
-        reason = _decision_reason(vm, demand, spec, tier, overridden, suggestion.instance_type, too_small)
+        reason = _decision_reason(vm, demand, spec, tier, overridden, suggestion.instance_type, too_small,
+                                  not_offered)
         undersized = bool(spec) and is_undersized(spec, demand.vcpu, demand.memory_gib)
         shortfall = _shortfall(demand, spec) if spec else None
         if shortfall:
             reason += f" {shortfall}"
+        regional = getattr(target, "regional_note", None)
+        note = regional(instance_type, region, tier in STEADY_CPU_TIERS) if regional else None
+        if note:
+            reason += f" {note}"
         image_key = suggestion.image_key or target.image_key(vm.os)
         substitution = os_substitution_note(vm.os, image_key)
         if substitution:

@@ -67,8 +67,10 @@ terraform init -backend-config=backend.hcl
 ## Before you apply
 
 1. **API token.** Create one in Datacenter → Permissions → API Tokens with VM and firewall
-   rights, and set `proxmox_api_token` as `user@realm!tokenid=secret`. A token, not the
-   root password — nothing here needs root and the token can be revoked alone.
+   rights, and supply it from the environment as `user@realm!tokenid=secret`:
+   `export TF_VAR_proxmox_api_token=...`, never in `terraform.tfvars` (a value there wins
+   over the environment). A token, not the root password — nothing here needs root and
+   the token can be revoked alone.
 2. **Node, datastore, bridge.** `node_name`, `datastore_id` and `bridge` must match your
    cluster. For HA, use a shared datastore (Ceph, NFS) so VMs can migrate between nodes.
 3. **VLAN tags.** Each planned subnet becomes a VLAN tag on the bridge. Set `vlan_id_*`

@@ -12,10 +12,10 @@ variable "project_name" {
 }
 
 variable "do_token" {
-  description = "DigitalOcean API token (Personal Access Token). Set before `terraform apply`."
+  description = "DigitalOcean API token (Personal Access Token). From TF_VAR_do_token."
   type        = string
   sensitive   = true
-  default     = "REPLACE_ME_DO_TOKEN"
+  # No default: from the environment, TF_VAR_do_token (ADR 0107).
 }
 
 variable "ssh_key_fingerprints" {
