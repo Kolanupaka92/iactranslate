@@ -109,7 +109,8 @@ def test_s3_compatible_clouds_get_the_flags_that_make_init_work(vms):
     AWS-specific error the operator has no reason to expect.
     """
     for cloud in ("oci", "digitalocean"):
-        backend = resolve_backend(cloud, "auto", FULL_S3)
+        config = {**FULL_S3, "namespace": "acme"} if cloud == "oci" else FULL_S3  # Oracle's endpoint
+        backend = resolve_backend(cloud, "auto", config)
         tf = _files(vms, cloud, backend)["versions.tf"]
         assert "skip_credentials_validation = true" in tf
         assert "use_path_style" in tf

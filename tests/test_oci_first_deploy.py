@@ -111,3 +111,40 @@ def test_machines_spread_across_availability_domains_and_disks_follow(layout):
         assert "availability_domains, each.value.ad_index).name" in compute
     assert compute.count("ignore_changes = [source_details[0].source_id, availability_domain]") == (
         len(plan.compute) if layout == "terraform" else 1)
+
+
+# --- third round: remote state (ADR 0105) ----------------------------------------------
+
+from iactranslate.state import resolve_backend  # noqa: E402
+
+STATE = {"bucket": "acme-tfstate", "key": "acme.tfstate"}
+
+
+def _versions(config, region="us-ashburn-1"):
+    plan = build_migration_plan([_vm("prod-web-01")], "acme", OCI, region=region)
+    return render("terraform", plan, OCI, state_backend=resolve_backend("oci", "auto", config))
+
+
+def test_oracle_state_goes_to_its_own_endpoint_in_the_deployment_region():
+    # Without the endpoint: lookup s3.us-ashburn-1.amazonaws.com: no such host
+    tf = _versions({**STATE, "namespace": "idsbs"})["versions.tf"]
+    endpoint = '{ s3 = "https://idsbs.compat.objectstorage.us-ashburn-1.oraclecloud.com" }'
+    assert f"endpoints                   = {endpoint}" in tf
+    assert 'region                      = "us-ashburn-1"' in tf
+    assert "use_lockfile                = true" in tf  # Oracle honours it: 412 to a second plan
+    assert "namespace" not in tf  # not a backend argument
+
+
+def test_a_region_given_for_the_state_wins():
+    tf = _versions({**STATE, "namespace": "idsbs", "region": "eu-frankfurt-1"})["versions.tf"]
+    assert "compat.objectstorage.eu-frankfurt-1.oraclecloud.com" in tf
+
+
+def test_without_a_namespace_init_waits_for_one():
+    files = _versions(STATE)
+    assert 'backend "s3" {}' in files["versions.tf"] and "Missing: namespace" in files["versions.tf"]
+    example = files["backend.hcl.example"]
+    assert 'endpoints = { s3 = "https://<namespace>.compat.objectstorage.us-ashburn-1.oraclecloud.com" }' in example
+    assert not re.search(r"^namespace", example, re.M)
+    assert "Customer Secret Key" in example and "NoSuchBucket" in example
+    assert "Customer Secret Key" in files["README.md"]

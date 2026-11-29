@@ -49,6 +49,19 @@ terraform init -backend-config=backend.hcl
 `terraform init` fails until you do this, which is deliberate — the alternative
 is silently falling back to local state.
 {% endif %}
+{% if not state_backend.is_local and state_backend.kind == "s3" %}
+
+**On Oracle,** state goes in Object Storage through its S3-compatible endpoint
+(`endpoints`, from your namespace: `oci os ns get`). It needs:
+
+- A **Customer Secret Key** (My profile → Customer secret keys) in
+  `~/.aws/credentials`, used with `AWS_PROFILE=<profile> terraform init`. The
+  access key is the 40-character value in the list, not the key's OCID.
+- The bucket in the tenancy's **S3 compartment**, the root unless changed in
+  Object Storage settings. Elsewhere, Oracle answers `NoSuchBucket`.
+- Versioning on the bucket. Locking needs nothing more: `use_lockfile` works on
+  Oracle.
+{% endif %}
 
 ## Before you apply
 

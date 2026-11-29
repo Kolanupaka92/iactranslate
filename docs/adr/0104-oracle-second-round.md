@@ -54,5 +54,5 @@ created or read.
 - Oracle estimates rise slightly where data disks are under 50 GB.
 - An existing deployment keeps every machine in the first domain; to spread one,
   replace it on purpose (`terraform apply -replace=<address>`).
-- Still not proven on Oracle: port 443 (nothing listened on it), remote state, and
-  regions with a single availability domain (the wrap is `element()`'s).
+- Still not proven on Oracle: regions with a single availability domain (the wrap
+  is `element()`'s). Port 443 and remote state: ADR 0105.

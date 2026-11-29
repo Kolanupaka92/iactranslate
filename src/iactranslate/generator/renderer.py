@@ -295,7 +295,7 @@ def build_files(
     # Default is an explicit *local* backend, not a silent one: `versions.tf`
     # renders a warning banner and the README explains the consequence. See
     # ADR 0041 — the original defect was that local state was never mentioned.
-    state_backend = state_backend or resolve_backend(target.name)
+    state_backend = (state_backend or resolve_backend(target.name)).for_region(plan.region)
     env = _env(target.template_dir)
     subnet_of = _assign_subnets(plan)
     sg_resource = _sg_resource_map(plan)

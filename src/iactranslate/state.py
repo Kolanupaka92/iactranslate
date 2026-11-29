@@ -28,6 +28,13 @@ S3-compatible object storage (Object Storage / Spaces), which the `s3` backend
 drives given an endpoint override and the validation skips below — those flags
 are not optional decoration, `terraform init` fails against a non-AWS endpoint
 without them.
+
+**Oracle, proven for real (ADR 0105).** Its S3-compatible endpoint is
+`https://<namespace>.compat.objectstorage.<region>.oraclecloud.com`. Without it
+the backend goes to AWS (`lookup s3.us-ashburn-1.amazonaws.com: no such host`),
+so a namespace is required (`oci os ns get`). The region is the deployment's,
+and locking is on: Oracle honours the lockfile's conditional write (a second
+plan got `412 PreconditionFailed` while an apply held it).
 """
 from __future__ import annotations
 
@@ -48,11 +55,12 @@ BACKEND_BY_CLOUD: Dict[str, str] = {
 #: less and we emit a partial block rather than guessing.
 REQUIRED_KEYS: Dict[str, List[str]] = {
     "s3": ["bucket", "key", "region"],
+    "s3-oci": ["bucket", "key", "region", "namespace"],
     "azurerm": ["resource_group_name", "storage_account_name", "container_name", "key"],
     "gcs": ["bucket", "prefix"],
 }
 
-SUPPORTED = ("local", *REQUIRED_KEYS)
+SUPPORTED = ("local", "s3", "azurerm", "gcs")
 
 #: S3-compatible object stores need the endpoint pointed away from AWS and the
 #: AWS-specific preflight checks disabled.
@@ -66,6 +74,15 @@ _S3_COMPATIBLE_EXTRAS = {
 
 # Values that are HCL expressions or literals rather than quoted strings.
 _UNQUOTED = {"true", "false"}
+
+
+def _hcl(value: str) -> str:
+    """A value as HCL: literals and maps as they are, anything else quoted."""
+    return value if value in _UNQUOTED or value.startswith("{") else f'"{value}"'
+
+
+def _oci_endpoint(namespace: str, region: str) -> str:
+    return '{ s3 = "https://%s.compat.objectstorage.%s.oraclecloud.com" }' % (namespace, region)
 
 
 class UnknownBackendError(ValueError):
@@ -91,9 +108,21 @@ class StateBackend:
         return self.kind == "local"
 
     @property
+    def _required(self) -> List[str]:
+        if self.kind == "s3" and self.cloud == "oci":
+            return REQUIRED_KEYS["s3-oci"]
+        return REQUIRED_KEYS.get(self.kind, [])
+
+    @property
     def missing_keys(self) -> List[str]:
         """Required keys the caller did not supply."""
-        return [k for k in REQUIRED_KEYS.get(self.kind, []) if not self.config.get(k)]
+        return [k for k in self._required if not self.config.get(k)]
+
+    def for_region(self, region: Optional[str]) -> "StateBackend":
+        """On Oracle, the state bucket's region is the deployment's unless given."""
+        if self.kind == "s3" and self.cloud == "oci" and region and not self.config.get("region"):
+            return StateBackend(kind=self.kind, config={**self.config, "region": region}, cloud=self.cloud)
+        return self
 
     @property
     def is_complete(self) -> bool:
@@ -107,6 +136,11 @@ class StateBackend:
         if self.kind == "s3" and self.cloud in ("oci", "digitalocean"):
             for key, value in _S3_COMPATIBLE_EXTRAS.items():
                 cfg.setdefault(key, value)
+        if self.kind == "s3" and self.cloud == "oci":
+            # `namespace` is ours, not the backend's: it becomes the endpoint.
+            namespace = cfg.pop("namespace", "")
+            cfg.setdefault("endpoints", _oci_endpoint(namespace or "<namespace>", cfg.get("region") or "<region>"))
+            cfg.setdefault("use_lockfile", "true")
         return cfg
 
     def terraform_block(self) -> str:
@@ -127,8 +161,7 @@ class StateBackend:
         lines = [f'  backend "{self.kind}" {{']
         width = max(len(k) for k in self._rendered_config())
         for key, value in self._rendered_config().items():
-            rendered = value if value in _UNQUOTED else f'"{value}"'
-            lines.append(f"    {key.ljust(width)} = {rendered}")
+            lines.append(f"    {key.ljust(width)} = {_hcl(value)}")
         lines.append("  }")
         return "\n".join(lines)
 
@@ -141,17 +174,27 @@ class StateBackend:
             "# control if it carries anything sensitive.",
             "",
         ]
-        width = max((len(k) for k in REQUIRED_KEYS.get(self.kind, ["key"])), default=3)
-        for key in REQUIRED_KEYS.get(self.kind, []):
+        # `namespace` is not a backend argument: on Oracle it is in `endpoints`.
+        required = [k for k in self._required if k != "namespace"]
+        width = max((len(k) for k in required or ["key"]), default=3)
+        for key in required:
             value = cfg.get(key, "")
             lines.append(f'{key.ljust(width)} = "{value}"')
-        extras = {k: v for k, v in cfg.items() if k not in REQUIRED_KEYS.get(self.kind, [])}
+        extras = {k: v for k, v in cfg.items() if k not in required}
         if extras:
             lines.append("")
             for key, value in extras.items():
-                rendered = value if value in _UNQUOTED else f'"{value}"'
-                lines.append(f"{key} = {rendered}")
-        if self.kind == "s3":
+                lines.append(f"{key} = {_hcl(value)}")
+        if self.kind == "s3" and self.cloud == "oci":
+            lines += [
+                "",
+                "# <namespace> is your Object Storage namespace: oci os ns get",
+                "# Credentials: an Oracle Customer Secret Key (My profile -> Customer secret",
+                "# keys) in ~/.aws/credentials, used with AWS_PROFILE=<profile>. Put the",
+                "# bucket in the tenancy's S3 compartment (the root unless changed), or",
+                "# Oracle answers NoSuchBucket. Turn on versioning.",
+            ]
+        elif self.kind == "s3":
             lines += [
                 "",
                 "# State locking. Terraform 1.10+/OpenTofu 1.9+ lock via a lockfile in the",

@@ -85,6 +85,9 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-099](#ki-099) | Oracle: SSH open to the internet on every subnet | Fixed |
 | [KI-100](#ki-100) | Oracle: a machine doesn't answer on its port although its security group allows it | By design |
 | [KI-101](#ki-101) | Oracle: 400-InvalidParameter, volumeSize 10 GB is not supported | Fixed |
+| [KI-102](#ki-102) | Oracle state: lookup s3.us-ashburn-1.amazonaws.com: no such host | Fixed |
+| [KI-103](#ki-103) | Oracle state: NoSuchBucket for a bucket that exists | By design |
+| [KI-104](#ki-104) | Oracle state: SignatureDoesNotMatch, the secret key could not be found | By design |
 
 ---
 
@@ -497,6 +500,30 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** data disks were generated at their source size, and Oracle makes no block volume under 50 GB. The boot volume minimum was already handled (ADR 0089).
 - **Fix:** a smaller data disk is planned at 50 GB on Oracle, priced at 50 GB, and the machine's reason says so. Other clouds keep the source size.
 - **Status:** Fixed (ADR 0104). Seen 28 Nov 2026.
+
+### KI-102
+**Oracle state: lookup s3.us-ashburn-1.amazonaws.com: no such host.**
+
+- **Message:** `Error: Failed to get existing workspaces: operation error S3: ListObjectsV2 ... Get "https://s3.us-ashburn-1.amazonaws.com/ocitest-tfstate?..." ... lookup s3.us-ashburn-1.amazonaws.com: no such host`
+- **Cause:** the generated `s3` backend for Oracle had no endpoint, so it went to AWS. Its `region` was also left blank although the project's region was known.
+- **Fix:** give the namespace (`--state-config bucket=...,key=...,namespace=<oci os ns get>`). The backend gets `endpoints = { s3 = "https://<namespace>.compat.objectstorage.<region>.oraclecloud.com" }`, the deployment's region and `use_lockfile = true`. Without a namespace, `backend.hcl.example` has the endpoint with `<namespace>` to fill in.
+- **Status:** Fixed (ADR 0105). Seen 29 Nov 2026.
+
+### KI-103
+**Oracle state: NoSuchBucket for a bucket that exists.**
+
+- **Message:** `NoSuchBucket: Either the bucket named 'ocitest-tfstate' does not exist in the namespace '...' or you are not authorized to access it`
+- **Cause:** Oracle's S3-compatible API sees only buckets in the tenancy's S3 compartment, the root unless changed (Object Storage settings, or `oci os ns get-metadata`). The bucket was in another compartment.
+- **What to do:** create the state bucket in that compartment, with versioning on. The README and `backend.hcl.example` say so.
+- **Status:** By design. Seen 29 Nov 2026.
+
+### KI-104
+**Oracle state: SignatureDoesNotMatch, the secret key could not be found.**
+
+- **Message:** `SignatureDoesNotMatch ... The secret key required to complete authentication could not be found.`
+- **Cause:** `aws_access_key_id` held the Customer Secret Key's OCID (`ocid1.credential...`). The access key is the 40-character hex value shown in the key list.
+- **What to do:** use the access key; `oci iam customer-secret-key list --user-id <user>` shows it as `id`. The secret is shown only once, when the key is made.
+- **Status:** By design. Seen 29 Nov 2026.
 ## Any cloud
 
 ### KI-091
