@@ -148,3 +148,42 @@ def test_names_cannot_become_links_formulas_or_table_breaks(hostile, banned):
     from iactranslate.normalize import sanitize_identifier
     clean = sanitize_identifier(hostile)
     assert not any(b in clean for b in banned) and sanitize_identifier(clean) == clean
+
+
+# --- a hostile spreadsheet is refused before it is opened (ADR 0108) ---------------------
+
+import zipfile  # noqa: E402
+
+import openpyxl  # noqa: E402
+
+from iactranslate.sources import resolve_source  # noqa: E402
+from iactranslate.sources.base import UnsafeSpreadsheet  # noqa: E402
+
+
+def _workbook(path):
+    wb = openpyxl.Workbook()
+    wb.active.append(["VM", "CPUs", "Memory"])
+    wb.active.append(["app01", 2, 4096])
+    wb.save(path)
+    return path
+
+
+def test_a_zip_bomb_is_refused_before_it_is_read(tmp_path):
+    ok = _workbook(tmp_path / "ok.xlsx")
+    bomb = tmp_path / "bomb.xlsx"
+    with zipfile.ZipFile(ok) as src, zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as z:
+        for part in src.infolist():
+            data = src.read(part.filename)
+            if part.filename.endswith("sheet1.xml"):  # 20 MB of spaces: compresses ~1,000 times
+                data = data.replace(b"</sheetData>", b"<!--" + b" " * 20_000_000 + b"--></sheetData>")
+            z.writestr(part, data)
+    with pytest.raises(UnsafeSpreadsheet, match="zip bomb"):
+        resolve_source(str(bomb))
+    assert resolve_source(str(ok)) is not None
+
+
+def test_a_file_that_only_claims_to_be_a_spreadsheet_is_refused(tmp_path):
+    fake = tmp_path / "fake.xlsx"
+    fake.write_bytes(b"MZ\x90\x00 not a spreadsheet")
+    with pytest.raises(UnsafeSpreadsheet, match="not a zip"):
+        resolve_source(str(fake))

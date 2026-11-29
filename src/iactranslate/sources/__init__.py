@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from .base import RawRecord, Source  # noqa: F401
+from .base import RawRecord, Source, check_spreadsheet, is_xlsx  # noqa: F401
 from .cloud import CloudSource
 from .generic import GenericSource
 from .hyperv import HypervSource
@@ -51,6 +51,10 @@ def detect_source(path: str) -> Source:
 
 def resolve_source(path: str, name: Optional[str] = None) -> Source:
     """Resolve an explicit source name, or auto-detect when name is None/'auto'."""
+    # Every read starts here, so a hostile .xlsx is refused before detection or
+    # parsing opens it (ADR 0108).
+    if is_xlsx(path):
+        check_spreadsheet(path)
     if not name or name == "auto":
         return detect_source(path)
     return get_source(name)

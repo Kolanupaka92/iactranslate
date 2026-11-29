@@ -94,6 +94,12 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-108](#ki-108) | DigitalOcean: web Droplets reachable around their load balancer | Fixed |
 | [KI-109](#ki-109) | DigitalOcean: 403 Can not delete default VPCs | By design |
 | [KI-110](#ki-110) | DigitalOcean: a new account isn't offered the larger sizes | By design |
+| [KI-111](#ki-111) | CMDB import: wrong memory, CPU, OS or disks from Azure Migrate, Google Migration Center or AWS files | Fixed |
+| [KI-112](#ki-112) | Cloud export: disks counted as machines; unknown sizes as 1 vCPU / 1 GiB | Fixed |
+| [KI-113](#ki-113) | Memory that is MiB in a GiB column | By design |
+| [KI-114](#ki-114) | Oracle Linux migrated as Ubuntu or Amazon Linux, and flagged as Oracle Database | Fixed |
+| [KI-115](#ki-115) | A machine name became a link in the generated README | Fixed |
+| [KI-116](#ki-116) | A zip bomb or a fake .xlsx was opened | Fixed |
 
 ---
 
@@ -579,6 +585,54 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** not known for certain; likely the limits of a new account.
 - **What to do:** check the sizes API before deploying machines that need them, and ask DigitalOcean support for a limit increase. The catalog keeps those sizes, taken to be where the other dedicated sizes are.
 - **Status:** By design. Seen 29 Nov 2026.
+
+## Inventory files
+
+### KI-111
+**CMDB import: wrong memory, CPU, OS or disks from Azure Migrate, Google Migration Center or AWS files.**
+
+- **Symptom:** Azure Migrate's `*Memory (In MB)` read as GiB (4,096 MB as 4,096 GiB) and its disk as *storage in use*, second disks lost; Google Migration Center machines all 1 vCPU with no OS; an AWS Application Discovery file's OS read from `SMBiosId`, memory in MB as GiB, a disk from `DiskReadsPerSecondInKB`. Google files were even detected as RVTools and read as 0 workloads.
+- **Cause:** headers were matched on characters (`os` inside `HostingLocation`), the unit wasn't read from the header, and detection lower-cased headers so `AllocatedProcessorCoreCount` couldn't be split.
+- **Fix:** headers are matched on whole words; the unit comes from the header; a column of use or traffic is never an allocation; `Disk N size` columns become the disk list; peak use is preferred over average; logical cores are the vCPU.
+- **Status:** Fixed (ADR 0108). Seen 29 Nov 2026 on six public files.
+
+### KI-112
+**Cloud export: disks counted as machines; unknown sizes as 1 vCPU / 1 GiB.**
+
+- **Symptom:** an Azure VM-and-disk report gave 14 workloads for 5 VMs, each 1 vCPU / 1 GiB.
+- **Cause:** disk rows were read as machines, and sizes the catalog doesn't sell (`Standard_D2as_v4`, `B2ms`, `D2s_v3`) fell back to the minimum without a word.
+- **Fix:** disk rows attach to their VM; Azure and AWS size names are decoded; a size that still can't be read leaves the machine out, named in a finding ("Left out of the estate: N machines of unknown size").
+- **Status:** Fixed (ADR 0108). Seen 29 Nov 2026.
+
+### KI-113
+**Memory that is MiB in a GiB column.**
+
+- **Symptom:** a Google Migration Center lab file had `MemoryGiB` values like `32768` for 4-core machines: 32 TiB each.
+- **Cause:** the file is wrong, not the reader.
+- **What to do:** `assess` raises "Memory looks like the wrong unit" (over 128 GiB per vCPU, more than any machine sold). If the values are MiB, translate with `--map memory_mib=<column>` and the other columns.
+- **Status:** By design. Seen 29 Nov 2026.
+
+### KI-114
+**Oracle Linux migrated as Ubuntu or Amazon Linux, and flagged as Oracle Database.**
+
+- **Symptom:** `Oracle Linux 7` became Amazon Linux 2 on AWS and Ubuntu elsewhere, even on Oracle Cloud; the assessment raised "Oracle Database licensing to reconcile".
+- **Fix:** Oracle Linux takes the cloud's Red Hat compatible image (Rocky Linux; Oracle Linux 9 on Oracle Cloud), and Oracle's operating systems are not taken for its database.
+- **Status:** Fixed (ADR 0108). Seen 29 Nov 2026.
+
+### KI-115
+**A machine name became a link in the generated README.**
+
+- **Symptom:** a name like `[Verify your account](https://phish.example/login)` was a clickable link in `README.md`, `architecture.md` and `migration-summary.md`; a `|` broke the tables.
+- **Cause:** the name cleaner removed what can break out of code (quotes, braces, `${`, `<>`) but not Markdown's link syntax.
+- **Fix:** `[`, `]`, `|` and `://` are replaced, and a leading `=`, `+` or `@` (a spreadsheet formula) removed, in every name, OS, cluster and network value. A hostile inventory through every renderer added no resource, provisioner, interpolation or script.
+- **Status:** Fixed (ADR 0108). Seen 29 Nov 2026.
+
+### KI-116
+**A zip bomb or a fake .xlsx was opened.**
+
+- **Symptom:** an `.xlsx` expanding 1,000 times was read into memory; a file that only claimed to be one ended in a traceback.
+- **Fix:** before anything opens it, an `.xlsx` must be a zip that expands at most 100 times per part, 512 MB in all, in at most 10,000 parts. Four real RVTools exports expanded 10 to 12 times, to 63 MB at most.
+- **Status:** Fixed (ADR 0108). Seen 29 Nov 2026.
 
 ## Any cloud
 

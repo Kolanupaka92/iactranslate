@@ -56,6 +56,39 @@ _VM_ROW_LIMIT = MAX_VMS + 1
 _AUX_ROW_LIMIT = MAX_VMS * 16
 
 
+class UnsafeSpreadsheet(ValueError):
+    """An .xlsx that would expand far past its size when opened (a zip bomb)."""
+
+
+#: An .xlsx is a zip. Four real RVTools exports expanded 10-12 times, at most
+#: to 63 MB (ADR 0108); a zip bomb expands a thousand times or more, and opening
+#: one reads it all into memory. These bound it before anything is parsed.
+_XLSX_MAX_RATIO = 100
+_XLSX_MAX_TOTAL = 512 * 1024 * 1024
+_XLSX_MAX_PARTS = 10_000
+
+
+def check_spreadsheet(path: str) -> None:
+    """Refuse an .xlsx that isn't a zip, or would expand past the limits above."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(path) as z:
+            parts = z.infolist()
+    except zipfile.BadZipFile as e:
+        raise UnsafeSpreadsheet("not a valid .xlsx file (it is not a zip archive)") from e
+    if len(parts) > _XLSX_MAX_PARTS:
+        raise UnsafeSpreadsheet(f"the .xlsx has {len(parts):,} parts, more than any spreadsheet")
+    total = sum(p.file_size for p in parts)
+    if total > _XLSX_MAX_TOTAL:
+        raise UnsafeSpreadsheet(f"the .xlsx would expand to {total / 1e6:,.0f} MB, over the "
+                                f"{_XLSX_MAX_TOTAL // (1024 * 1024)} MB limit")
+    for p in parts:
+        if p.file_size > 1024 * 1024 and p.file_size > _XLSX_MAX_RATIO * max(p.compress_size, 1):
+            raise UnsafeSpreadsheet(f"part {p.filename} expands {p.file_size // max(p.compress_size, 1):,} "
+                                    f"times, as a zip bomb does (real spreadsheets: about 12)")
+
+
 def _check_rows(df: pd.DataFrame, limit: int, what: str) -> pd.DataFrame:
     if len(df) >= limit:
         raise InventoryTooLarge(

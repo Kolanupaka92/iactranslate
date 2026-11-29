@@ -30,7 +30,9 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-K8S](#mop-k8s--kubernetes-with-kubevirt) | Kubernetes (KubeVirt) | kubectl | No |
 
 Before any of them, the inventory itself: [MOP-RVTOOLS](#mop-rvtools--check-an-rvtools-export-before-using-it),
-run for real on four real exports, 28 Nov 2026 (ADR 0102).
+run for real on four real exports, 28 Nov 2026 (ADR 0102). Azure Migrate, Google Migration Center,
+AWS Application Discovery and Azure VM reports were run on six public files, 29 Nov 2026 (ADR 0108):
+`assess` each first and check the vCPU, memory and storage totals against the source.
 
 ## MOP-RVTOOLS — check an RVTools export before using it
 
