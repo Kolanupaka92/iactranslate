@@ -13,7 +13,7 @@ resource "oci_core_volume" "data" {
   for_each = local.data_volumes
 
   compartment_id      = var.compartment_id
-  availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
+  availability_domain = oci_core_instance.vm[each.value.vm].availability_domain
   display_name        = "${each.value.name}-data-${each.value.lun}"
   size_in_gbs         = each.value.size
 

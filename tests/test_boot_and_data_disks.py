@@ -6,6 +6,7 @@ import re
 import pytest
 
 from iactranslate.agents import build_migration_plan
+from iactranslate.agents.rightsizing import _MIN_DATA_DISK_GIB
 from iactranslate.models import NormalizedVM
 from iactranslate.normalize import normalize
 from iactranslate.renderers import render
@@ -43,13 +44,13 @@ def test_every_target_states_a_minimum_and_keeps_to_it(target, os):
     t = get_target(target)
     c = _plan(target, _vm(os=os, disks=(1, 5))).compute[0]
     assert c.root_volume_gib >= t.min_boot_gib(c.image_key) > 0
-    assert c.extra_volumes_gib == [5]
+    assert c.extra_volumes_gib == [max(5, _MIN_DATA_DISK_GIB.get(target, 0))]  # Oracle makes 50 GB at least
 
 
 @pytest.mark.parametrize("target", list_targets())
 def test_a_big_enough_disk_is_left_alone(target):
     c = _plan(target, _vm(os=WINDOWS, disks=(300, 20))).compute[0]
-    assert (c.root_volume_gib, c.extra_volumes_gib) == (300, [20])
+    assert (c.root_volume_gib, c.extra_volumes_gib) == (300, [max(20, _MIN_DATA_DISK_GIB.get(target, 0))])
     assert "Boot disk raised" not in c.reason and "No disk" not in c.reason
 
 

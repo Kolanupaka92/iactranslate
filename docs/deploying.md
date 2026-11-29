@@ -23,7 +23,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
-| [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28 Nov 2026 (ADR 0103) |
+| [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28 Nov 2026 (ADR 0103, 0104) |
 | [MOP-DO-TF](#mop-do-tf--digitalocean-with-terraform) | DigitalOcean | Terraform / OpenTofu | No |
 | [MOP-NTNX-TF](#mop-ntnx-tf--nutanix-ahv-with-terraform) | Nutanix AHV | Terraform / OpenTofu | No |
 | [MOP-PVE-TF](#mop-pve-tf--proxmox-ve-with-terraform) | Proxmox VE | Terraform / OpenTofu | No |
@@ -254,7 +254,7 @@ These apply to every MOP below.
 
 ## MOP-OCI-TF — Oracle Cloud with Terraform
 
-**Run for real:** yes, 31 resources in us-ashburn-1 on 28 Nov 2026, on a Free Tier trial (ADR 0103).
+**Run for real:** yes, twice in us-ashburn-1 on 28 Nov 2026, on a Free Tier trial: 31 resources (ADR 0103), then 49 with an internal load balancer, data disks, two availability domains and a switch to the `for_each` layout (ADR 0104).
 
 1. **API key.** Console → My profile → API keys → Add API key → Generate API key pair. Save the private key as `~/.oci/oci_api_key.pem` (`chmod 600`), paste the configuration file preview into `~/.oci/config` and point its `key_file` at the key. Install the CLI (`pip install oci-cli`) and check: `oci iam region-subscription list`.
 2. **A compartment for it,** so it can be shown empty afterwards: `oci iam compartment create --compartment-id <tenancy> --name <name> --description ...`.
@@ -263,7 +263,8 @@ These apply to every MOP below.
 5. **`init`, `plan -out`, read, `apply`.** About 6 minutes; Windows takes longest. Plan again: "No changes".
 6. **Open your ports on the machines.** Oracle's Ubuntu and Oracle Linux images let in only SSH ([KI-100](known-issues.md#ki-100)). Every machine is private; machines behind the public load balancer go out through NAT ([KI-097](known-issues.md#ki-097)). Windows passwords: `oci compute instance get-windows-initial-credentials`.
 7. **Check:** the load balancer's address serves each web machine; `oci lb backend-set-health get` is OK. Its health check runs every 30 seconds and needs 3 failures, so a stopped machine leaves it after 1½ to 2½ minutes.
-8. Boot volumes are at least 50 GB, or the image's own size if larger (ADR 0089). Red Hat machines get Oracle Linux, SUSE ones Oracle Linux 9 (ADR 0093). All machines go in the first availability domain; edit `availability_domain` to spread them.
+8. Boot volumes are at least 50 GB, or the image's own size if larger (ADR 0089); data volumes at least 50 GB ([KI-101](known-issues.md#ki-101)). Red Hat machines get Oracle Linux, SUSE ones Oracle Linux 9 (ADR 0093). Machines alternate between availability domains, wrapping in a region with fewer; each data volume is made in its machine's. A machine keeps the domain it was made in (ADR 0104).
+   To switch to the `for_each` layout, generate it with `--renderer terraform-foreach` into a new folder, copy the state in, and plan: its `migrate-from-classic.tf` moves every machine, volume and attachment, with nothing to add, change or destroy.
 9. **`destroy`, then prove it's empty:** list instances, boot volumes (per availability domain), block volumes, networks, load balancers and public addresses in the compartment, delete any console captures you made, then delete the compartment. `oci search resource structured-search` lags behind by some minutes.
 
 ## MOP-DO-TF — DigitalOcean with Terraform

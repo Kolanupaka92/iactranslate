@@ -63,6 +63,6 @@ trial credit.
   address that relied on that rule for SSH needs SSH in its security group.
 - E5.Flex costs more than E4.Flex ($0.03 against $0.025 an OCPU-hour, $0.002
   against $0.0015 a GB-hour), so Oracle estimates rise by about 15%.
-- Not proven on Oracle: the `for_each` layout (rendered and validated only), an
-  internal load balancer, data disks, more than one availability domain (every
-  machine uses the first), port 443 (nothing listened on it), and remote state.
+- Not proven on Oracle here: the `for_each` layout, an internal load balancer,
+  data disks and more than one availability domain, all proven in ADR 0104;
+  port 443 (nothing listened on it) and remote state.

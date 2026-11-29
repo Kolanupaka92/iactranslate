@@ -111,5 +111,6 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0101](0101-nat-in-the-cost-estimate.md) | The cost estimate prices NAT on AWS, Azure and Google; Oracle named as not priced | Accepted |
 | [0102](0102-what-real-rvtools-exports-showed.md) | Four real RVTools exports: templates and placeholders left out, one end-of-life label per machine, disk limits per cloud | Accepted |
 | [0103](0103-first-real-oracle-deployment.md) | First real Oracle deployment: E5 shapes, web machines private behind the load balancer, a security group per load balancer, no open SSH | Accepted |
+| [0104](0104-oracle-second-round.md) | Oracle, second round: data volumes of at least 50 GB, machines across availability domains; internal load balancer, Windows and `for_each` proven | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

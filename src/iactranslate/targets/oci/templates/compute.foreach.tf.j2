@@ -17,6 +17,7 @@ locals {
       ocpus       = {{ c.instance_type.split('-')[1].split('x')[0] }}
       memory_gb   = {{ c.memory_gib }}
       subnet_id   = oci_core_subnet.{{ subnet_of[c.vm_name] }}.id
+      ad_index    = {{ (network.subnets | selectattr("resource_name", "equalto", subnet_of[c.vm_name]) | first).availability_zone_index }}
       nsg_id      = oci_core_network_security_group.{{ sg_resource[c.security_group] }}.id
       public_ip   = {{ "true" if c.vm_name in public_vm_names else "false" }}
       image_id    = data.oci_core_images.{{ image_refs[c.image_key].resource }}.images[0].id
@@ -32,7 +33,8 @@ resource "oci_core_instance" "vm" {
   for_each = local.vms
 
   compartment_id      = var.compartment_id
-  availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
+  # Spread like its subnet, across the region's availability domains (ADR 0104).
+  availability_domain = element(data.oci_identity_availability_domains.ads.availability_domains, each.value.ad_index).name
   display_name        = each.value.name
   shape               = each.value.shape
 
@@ -69,6 +71,7 @@ resource "oci_core_instance" "vm" {
     # images.tf finds the newest image on every run. Without this, each one its
     # vendor publishes would replace this server and its boot disk. To rebuild
     # on a newer image on purpose: terraform apply -replace=<address>
-    ignore_changes = [source_details[0].source_id]
+    # A machine made before ADR 0104 stays in the domain it was made in.
+    ignore_changes = [source_details[0].source_id, availability_domain]
   }
 }

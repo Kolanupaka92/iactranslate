@@ -153,6 +153,23 @@ _MAX_DISK_GIB: Dict[str, Tuple[Optional[int], Optional[int]]] = {
     "digitalocean": (None, 16384),  # volumes: 16 TiB; the boot disk comes with the size
 }
 
+# The smallest data disk a cloud makes. Oracle refuses a smaller block volume:
+# "The requested volumeSize 10 GB is not supported. It should be between 50 GB
+# and 32768 GB" (ADR 0104).
+_MIN_DATA_DISK_GIB: Dict[str, int] = {"oci": 50}
+
+
+def _raise_small_disks(target_name: str, extra_gib: List[int]) -> Tuple[List[int], Optional[str]]:
+    """Data disks no smaller than the cloud makes, and what to say if one grew."""
+    least = _MIN_DATA_DISK_GIB.get(target_name)
+    small = [d for d in extra_gib if least and d < least]
+    if not small:
+        return extra_gib, None
+    return [max(d, least) for d in extra_gib], (
+        f"{len(small)} data disk{'s' if len(small) > 1 else ''} of "
+        + ", ".join(f"{d:,}" for d in small) + f" GiB planned at {least} GiB, the smallest {target_name} makes."
+    )
+
 
 def _cap_disks(target_name: str, root_gib: int, extra_gib: List[int]) -> Tuple[int, List[int], Optional[str]]:
     """Disks no larger than the cloud accepts, and what to say if one was cut.
@@ -256,6 +273,9 @@ def build_compute_plans(
             if cap_note:
                 disk_too_large = True
                 reason += f" {cap_note}"
+            extra_gib, small_note = _raise_small_disks(target.name, extra_gib)
+            if small_note:
+                reason += f" {small_note}"
         if adopt_note:
             reason += f" {adopt_note}"
         if external_id:

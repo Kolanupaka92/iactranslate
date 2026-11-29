@@ -74,3 +74,40 @@ def test_the_default_security_list_lets_nothing_in_but_icmp(layout):  # Oracle's
     ingress = re.findall(r"ingress_security_rules \{(.*?)\n  }", block, re.S)
     assert ingress and all('protocol = "1"' in r for r in ingress)
     assert 'protocol    = "all"' in block  # all traffic out
+
+
+# --- second round (ADR 0104) ---------------------------------------------------------
+
+
+def _disks(*disks):
+    return NormalizedVM(vm_name="db-01", cpu=2, memory_gib=16, os="Ubuntu 22.04", disks_gib=list(disks))
+
+
+def test_data_disks_are_at_least_the_50_gb_oracle_makes():
+    c = _plan(_disks(50, 10, 20, 80)).compute[0]
+    assert c.extra_volumes_gib == [50, 50, 80]
+    assert "2 data disks of 10, 20 GiB planned at 50 GiB" in c.reason
+    assert not c.disk_too_large
+    assert "size_in_gbs          = 10" not in render("terraform", _plan(_disks(50, 10)), OCI)["storage.tf"]
+
+
+def test_other_clouds_keep_small_data_disks():
+    aws = get_target("aws")
+    assert build_migration_plan([_disks(50, 10)], "p", aws).compute[0].extra_volumes_gib == [10]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_machines_spread_across_availability_domains_and_disks_follow(layout):
+    plan = _plan()
+    files = render(layout, plan, OCI)
+    compute, storage = files["compute.tf"], files["storage.tf"]
+    if layout == "terraform":
+        picks = re.findall(r"availability_domains, (\d+)\)\.name", compute)
+        assert len(picks) == len(plan.compute) and set(picks) == {"0", "1"}
+        assert "availability_domains[0]" not in storage
+    else:
+        picks = re.findall(r"^ +ad_index +=\s+(\d+)$", compute, re.M)
+        assert len(picks) == len(plan.compute) and set(picks) == {"0", "1"}
+        assert "availability_domains, each.value.ad_index).name" in compute
+    assert compute.count("ignore_changes = [source_details[0].source_id, availability_domain]") == (
+        len(plan.compute) if layout == "terraform" else 1)

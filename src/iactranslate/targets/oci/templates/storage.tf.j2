@@ -3,7 +3,7 @@
 {% for v in volumes %}
 resource "oci_core_volume" "{{ v.resource_name }}" {
   compartment_id      = var.compartment_id
-  availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
+  availability_domain = oci_core_instance.{{ v.instance_resource }}.availability_domain
   display_name        = "{{ v.vm_name }}-data-{{ v.lun }}"
   size_in_gbs          = {{ v.size }}
 

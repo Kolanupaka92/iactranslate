@@ -84,6 +84,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-098](#ki-098) | Oracle: the public load balancer times out | Fixed |
 | [KI-099](#ki-099) | Oracle: SSH open to the internet on every subnet | Fixed |
 | [KI-100](#ki-100) | Oracle: a machine doesn't answer on its port although its security group allows it | By design |
+| [KI-101](#ki-101) | Oracle: 400-InvalidParameter, volumeSize 10 GB is not supported | Fixed |
 
 ---
 
@@ -488,6 +489,14 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **What to do:** open the application's port on the machine, as you would on-premises, e.g. `iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT` and save it. The README says so.
 - **Status:** By design. Seen 28 Nov 2026.
 
+
+### KI-101
+**Oracle: 400-InvalidParameter, volumeSize 10 GB is not supported.**
+
+- **Message:** `Error: 400-InvalidParameter, The requested volumeSize 10 GB is not supported. It should be between 50 GB and 32768 GB.`
+- **Cause:** data disks were generated at their source size, and Oracle makes no block volume under 50 GB. The boot volume minimum was already handled (ADR 0089).
+- **Fix:** a smaller data disk is planned at 50 GB on Oracle, priced at 50 GB, and the machine's reason says so. Other clouds keep the source size.
+- **Status:** Fixed (ADR 0104). Seen 28 Nov 2026.
 ## Any cloud
 
 ### KI-091

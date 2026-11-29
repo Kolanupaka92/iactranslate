@@ -2,9 +2,11 @@
 # An instance fronted by a load balancer (loadbalancer.tf) gets its public
 # entry point there, not its own public IP.
 {% for c in compute %}
+{% set ad_index = (network.subnets | selectattr("resource_name", "equalto", subnet_of[c.vm_name]) | first).availability_zone_index %}
 resource "oci_core_instance" "{{ c.resource_name }}" {
   compartment_id      = var.compartment_id
-  availability_domain = data.oci_identity_availability_domains.ads.availability_domains[0].name
+  # Spread like its subnet, across the region's availability domains (ADR 0104).
+  availability_domain = element(data.oci_identity_availability_domains.ads.availability_domains, {{ ad_index }}).name
   display_name        = "{{ c.vm_name }}"
   shape                = "{{ c.instance_type.split('-')[0] }}"
 
@@ -47,7 +49,8 @@ resource "oci_core_instance" "{{ c.resource_name }}" {
     # images.tf finds the newest image on every run. Without this, each one its
     # vendor publishes would replace this server and its boot disk. To rebuild
     # on a newer image on purpose: terraform apply -replace=<address>
-    ignore_changes = [source_details[0].source_id]
+    # A machine made before ADR 0104 stays in the domain it was made in.
+    ignore_changes = [source_details[0].source_id, availability_domain]
   }
 }
 
