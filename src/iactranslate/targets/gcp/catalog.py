@@ -20,6 +20,15 @@ INSTANCE_CATALOG: List[InstanceSpec] = [
     InstanceSpec("e2-standard-8", 8, 32.0, "e2-standard", 0.268),
     InstanceSpec("e2-standard-16", 16, 64.0, "e2-standard", 0.536),
     InstanceSpec("e2-standard-32", 32, 128.0, "e2-standard", 1.072),
+    # E2 high-memory, 8 GiB per vCPU. Missing until a real performance history
+    # sized a quiet 2 vCPU / 16 GiB need onto N2 at 45% more (ADR 0109). Shapes
+    # from `gcloud compute machine-types list` (us-central1-a, 29 Nov 2026);
+    # priced from Google's E2 rates, $0.021811 a vCPU-hour and $0.002923 a GiB-hour,
+    # the rates the E2 standard prices above follow.
+    InstanceSpec("e2-highmem-2", 2, 16.0, "e2-highmem", 0.0904),
+    InstanceSpec("e2-highmem-4", 4, 32.0, "e2-highmem", 0.1808),
+    InstanceSpec("e2-highmem-8", 8, 64.0, "e2-highmem", 0.3616),
+    InstanceSpec("e2-highmem-16", 16, 128.0, "e2-highmem", 0.7232),
     InstanceSpec("n2-highmem-2", 2, 16.0, "n2-highmem", 0.131),
     InstanceSpec("n2-highmem-4", 4, 32.0, "n2-highmem", 0.262),
     InstanceSpec("n2-highmem-8", 8, 64.0, "n2-highmem", 0.524),

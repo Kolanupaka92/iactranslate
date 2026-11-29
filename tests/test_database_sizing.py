@@ -36,7 +36,7 @@ def test_a_small_database_gets_a_small_machine(target, expected):
 
 
 @pytest.mark.parametrize("target,expected", [
-    ("aws", "r5.xlarge"), ("azure", "Standard_E4as_v5"), ("gcp", "n2-highmem-4")])
+    ("aws", "r5.xlarge"), ("azure", "Standard_E4as_v5"), ("gcp", "e2-highmem-4")])
 def test_a_memory_heavy_database_still_gets_a_memory_heavy_machine(target, expected):
     assert _size(target, 3, 24)[0].instance_type == expected
 
