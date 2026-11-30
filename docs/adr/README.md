@@ -120,5 +120,6 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0110](0110-cost-options-beside-the-estimate.md) | Commitment prices from the cloud's API, own licences and an on-premises comparison, beside the on-demand estimate | Accepted |
 | [0111](0111-handoff-to-the-server-mover.md) | Hand-off to AWS MGN, Azure Migrate and Google Migrate to VMs: their own input files with the planned sizes and real IDs | Accepted |
 | [0112](0112-proxmox-and-kubevirt-deployed.md) | Proxmox VE and KubeVirt deployed for real: firewall turned on, small on-premises sizes, runStrategy | Accepted |
+| [0113](0113-mgn-handoff-proven.md) | AWS MGN hand-off run for real up to the test launch: Linux licensing fixed, MGN set-up and agent credentials | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

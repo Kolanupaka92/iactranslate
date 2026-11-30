@@ -50,9 +50,8 @@ size, subnet, security group, platform, licence and wave. OpenTofu accepts the
 
 ## Consequences
 
-- **Not proven end to end on a cloud yet:** no server has been replicated by a
-  mover into a network applied this way. The formats come from each provider's
-  documentation.
+- **AWS MGN run for real up to the test launch (ADR 0113)**; Azure Migrate and
+  Google's formats still come from their documentation.
 - MGN requires the source server's IP address or FQDN on a server row; the import
   matches by `mgn:server:user-provided-id`, the inventory name, and the replication
   agent supplies the address.

@@ -51,6 +51,8 @@ def test_aws_writes_an_mgn_import_with_the_planned_size_subnet_and_group(tmp_pat
     assert db["mgn:launch:instance-type"] and db["mgn:launch:nic:0:subnet-id"].startswith("subnet-private")
     assert db["mgn:launch:nic:0:security-group-id:0"].startswith("sg-") and db["mgn:wave:name"]
     assert {r["mgn:launch:boot-mode"] for r in rows} == {"USE_SOURCE"}
+    # Seen on MGN: "LI licensing is not supported for Linux".
+    assert {r["mgn:launch:operating-system-licensing"] for r in rows[:2]} == {""}
 
 
 def test_azure_writes_one_replication_per_server(tmp_path):

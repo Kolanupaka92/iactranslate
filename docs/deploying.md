@@ -18,6 +18,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AWS-CDK](#mop-aws-cdk--aws-with-cdk) | AWS | CDK (Python) | Yes, 27 Nov 2026 (ADR 0096) |
 | [MOP-AWS-PULUMI](#mop-aws-pulumi--aws-with-pulumi) | AWS | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0096) |
 | [MOP-AWS-ADOPT](#mop-aws-adopt--adopt-running-aws-servers) | AWS | Terraform, adopting running servers | Yes, 27 Nov 2026 (ADR 0091) |
+| [MOP-AWS-MGN](#mop-aws-mgn--move-servers-with-aws-application-migration-service) | AWS | Application Migration Service, from `iactranslate handoff` | Up to the test launch, 30 Nov 2026 (ADR 0113) |
 | [MOP-GCP-TF](#mop-gcp-tf--google-cloud-with-terraform) | Google Cloud | Terraform / OpenTofu | Yes, 24 and 26 Nov 2026 (ADR 0084, 0092) |
 | [MOP-GCP-PULUMI](#mop-gcp-pulumi--google-cloud-with-pulumi) | Google Cloud | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0097, 0098) |
 | [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 and 29 Nov 2026 (ADR 0099, 0100, 0106) |
@@ -171,6 +172,40 @@ These apply to every MOP below.
 5. `terraform apply adopt.tfplan`. Then check the same servers survived: the same instance ids and **the same launch time** (`aws ec2 describe-instances --instance-ids …`), and `terraform plan` → "No changes".
 6. The generated network, load balancers and roles are for new servers. Moving an adopted server into it is a replacement: do it deliberately, one at a time, `terraform apply -replace=<address>`.
 7. **`terraform destroy` deletes adopted servers too.** To stop managing one without deleting it: `terraform state rm <address>`, then remove its `import` block and resource.
+
+---
+
+## MOP-AWS-MGN — move servers with AWS Application Migration Service
+
+**Run for real:** yes, up to the test launch, 30 Nov 2026 (ADR 0113). One Linux server was imported, its agent joined the imported record, and it replicated with the planned size, subnet and security group. The test launch needs a Paid plan ([KI-123](known-issues.md#ki-123)).
+
+iactranslate builds the landing zone; MGN copies the servers into it (ADR 0111). Sign in as MOP-AWS-TF step 1.
+
+1. **Set up MGN once per account and region** ([KI-121](known-issues.md#ki-121)). `aws mgn initialize-service`, then check `aws mgn list-waves`. If it says "Account not initialized":
+   - Make sure these roles exist under `/service-role/`, each in its same-named instance profile: `AWSApplicationMigrationReplicationServerRole`, `ConversionServerRole`, `LaunchInstanceWithSsmRole` and `LaunchInstanceWithDrsRole` (EC2 trust, the AWS managed policy of the same name), and `AWSApplicationMigrationMGHRole` and `AgentRole` (trust `mgn.amazonaws.com`).
+   - `aws mgn create-replication-configuration-template`, with a staging subnet that reaches the internet, `--create-public-ip`, `--replication-server-instance-type t3.small` and `--ebs-encryption DEFAULT`. On a Free plan the replication server must be a free-tier type ([KI-002](known-issues.md#ki-002)).
+2. **Build the network without the machines.**
+   - `iactranslate handoff <project>` writes `handoff/exclude.args`.
+   - `tofu plan -out=net.tfplan $(cat handoff/exclude.args)`, and read it: no `aws_instance`, `aws_ebs_volume` or `aws_volume_attachment`.
+   - `tofu apply net.tfplan`, then plan again with the same arguments: no changes.
+3. **Hand MGN the plan.**
+   - `tofu output -json > outputs.json`, then `iactranslate handoff <project> --outputs outputs.json`. It writes `handoff/mgn-import.csv`.
+   - Upload the file to S3, then `aws mgn start-import --s3-bucket-source s3Bucket=<bucket>,s3Key=mgn-import.csv,s3BucketOwner=<account>`.
+   - `list-imports` must say `SUCCEEDED`. If it doesn't, `list-import-errors --import-id <id>` names the row ([KI-120](known-issues.md#ki-120)).
+   - Check one server: `aws mgn get-launch-configuration --source-server-id <s-…>` points to an EC2 launch template. That template must hold the planned instance type, subnet, security group and tags. `targetInstanceTypeRightSizingMethod` must be `NONE`, or MGN picks its own size.
+4. **Install the agent on each source server** with `--user-provided-id <inventory name>`, so it joins the imported server rather than making a new one. The install takes about 20 minutes, longer than an `aws login` session ([KI-122](known-issues.md#ki-122)):
+   - Use credentials from a role with `AWSApplicationMigrationAgentInstallationPolicy`: `aws sts assume-role --duration-seconds 3600`.
+   - Pass them on standard input, not in a file or your shell history.
+   - Check that `describe-source-servers` still lists one server per name.
+5. **Replicate, then test** (Paid plan only: [KI-123](known-issues.md#ki-123)). A source outside AWS reaches the replication server over the internet: `--data-plane-routing PUBLIC_IP` and TCP 1500 out.
+   - Wait for `lifeCycle.state` = `READY_FOR_TEST`. The steps are in `dataReplicationInfo.dataReplicationInitiation.steps`.
+   - `aws mgn start-test --source-server-ids <s-…>`. Check the test instance's type, subnet, security group and tags against the plan, and that it boots: status checks 2/2, and the console output.
+6. **Cut over** with `start-cutover`, then `finalize-cutover`, per MGN's own runbook. Adopt the new servers into Terraform with MOP-AWS-ADOPT.
+7. **For a trial, clean up:**
+   - Terminate the test instances (`terminate-target-instances`), then `disconnect-from-service` and `delete-source-server`. Disconnecting stops the replication server and deletes the staging disks.
+   - Delete the import bucket, the wave and the application, and uninstall the agent from the source.
+   - `tofu destroy $(cat handoff/exclude.args)`.
+   - Check no MGN-tagged instances, volumes or snapshots are left.
 
 ---
 

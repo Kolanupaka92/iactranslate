@@ -203,6 +203,38 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Fix:** `npx aws-cdk@<version> bootstrap aws://<account>/<region>` once per account and region. To remove it later, delete the `CDKToolkit` stack and empty and delete its bucket, which AWS keeps.
 - **Status:** Workaround (how CDK works).
 
+### KI-120
+**MGN import rejects Linux servers: "LI licensing is not supported for Linux".**
+
+- **Symptom:** `start-import` of `handoff/mgn-import.csv` ends `FAILED`, with nothing created; `list-import-errors` gives the message above for each Linux row.
+- **Cause:** every row set `mgn:launch:operating-system-licensing` to `LI`. MGN allows it only for Windows.
+- **Fix:** the column is `LI` for Windows and empty for Linux. Re-imported: one wave, one application and one server created.
+- **Status:** Fixed (ADR 0113). Seen 30 Nov 2026.
+
+### KI-121
+**MGN stays "Account not initialized" after `initialize-service`.**
+
+- **Symptom:** the first `aws mgn initialize-service` fails with "Failed to create SLR or instance profiles". Later runs succeed, but every other call still returns `UninitializedAccountException`.
+- **Cause:** MGN needs its service roles and a replication template. The CLI made the service-linked role and empty instance profiles, not the roles; the console normally makes the template.
+- **Fix:** create the roles (MOP-AWS-MGN step 1), then `aws mgn create-replication-configuration-template`. After the template exists, MGN answers.
+- **Status:** Workaround (how MGN is set up). Seen 30 Nov 2026.
+
+### KI-122
+**MGN agent install fails at the last step: `ExpiredTokenException`.**
+
+- **Symptom:** the installer builds its driver and installs, then "Syncing the source server… Unexpected Error". The log at `/tmp/aws_replication_agent_installer.log` shows `RegisterAgentForMgn` with an expired token.
+- **Cause:** the install took 18 minutes, and `aws login` session credentials last 15.
+- **Fix:** give the installer credentials that last an hour: assume a role holding `AWSApplicationMigrationAgentInstallationPolicy` with `--duration-seconds 3600` (MOP-AWS-MGN step 4). Delete the role afterwards.
+- **Status:** Workaround. Seen 30 Nov 2026.
+
+### KI-123
+**MGN test and cutover launches fail on a Free plan.**
+
+- **Symptom:** `start-test` ends `FAILED`. The job log shows `CONVERSION_FAIL`: "The specified instance type is not eligible for Free Tier".
+- **Cause:** MGN starts its own Conversion Server, an `m5.large`, to make the copied disk bootable. A Free plan allows only free-tier types ([KI-002](#ki-002)), and MGN has no setting for that server's type. The planned target type (`t3.small`) is not the problem.
+- **Fix:** test and cut over on a Paid plan. Import, agent install and replication all work on a Free plan.
+- **Status:** Limitation of the Free plan. Seen 30 Nov 2026.
+
 ## Pulumi and Bicep
 
 ### KI-031

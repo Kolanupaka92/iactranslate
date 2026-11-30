@@ -94,7 +94,8 @@ def _aws(p: dict, out: Dict[str, object]) -> Dict[str, str]:
         w.writerow([p["region"], m["wave"], f"{p['project']}-{m['tier'] or 'app'}", m["name"],
                     "Windows" if m["windows"] else "Linux", m["size"],
                     _need(out, "subnet_ids", m["subnet"]), _need(out, "security_group_ids", m["security_group"]),
-                    "LI", "USE_SOURCE", m["name"], "iactranslate"])
+                    # MGN: "LI licensing is not supported for Linux" (ADR 0113); Linux rows leave it empty.
+                    "LI" if m["windows"] else "", "USE_SOURCE", m["name"], "iactranslate"])
     return {"mgn-import.csv": buf.getvalue()}
 
 
