@@ -11,7 +11,7 @@ import json
 import pytest
 
 from iactranslate.cli import main
-from iactranslate.handoff import HandoffError, build_handoff, exclude_args
+from iactranslate.handoff import HandoffError, build_handoff, exclude_args, write_handoff
 
 INVENTORY = ("hostname,cpu,memory gb,disk gb,os\n"
              "prod-web-01,2,8,50,Ubuntu 22.04\nprod-web-02,2,8,50,Ubuntu 22.04\n"
@@ -33,6 +33,8 @@ def _outputs(tmp_path, project):
         "subnet_ids": {s: f"subnet-{s}" for s in names["subnet"]},
         "security_group_ids": {g: f"sg-{g}" for g in names["security_group"]},
         "subnet_names": {s: f"acme-{s}" for s in names["subnet"]},
+        **({"security_group_ids": {g: f"/subscriptions/0000/nsg/acme-{g}" for g in names["security_group"]}}
+           if graph["target"] == "azure" else {}),
         "resource_group_id": "/subscriptions/0000/resourceGroups/acme-rg",
         "vnet_id": "/subscriptions/0000/resourceGroups/acme-rg/providers/Microsoft.Network/virtualNetworks/acme",
         "network_id": "projects/p/global/networks/acme",
@@ -55,12 +57,47 @@ def test_aws_writes_an_mgn_import_with_the_planned_size_subnet_and_group(tmp_pat
     assert {r["mgn:launch:operating-system-licensing"] for r in rows[:2]} == {""}
 
 
-def test_azure_writes_one_replication_per_server(tmp_path):
+def test_azure_vmware_script_asks_for_vmware_servers_only(tmp_path):
     project = _project(tmp_path, "azure")
     script = build_handoff(project, _outputs(tmp_path, project))["azure-migrate-replicate.ps1"]
     assert script.count("New-AzMigrateServerReplication") == 3
+    # Az.Migrate's discovery takes VMware or HyperV only (ADR 0114); physical servers use azure-replicate.sh.
+    assert script.count("-SourceMachineType VMware") == 3 and "azure-replicate.sh" in script
     assert "-DisplayName 'prod-db-01'" in script and "-TargetSubnetName 'acme-private-" in script
     assert "-TargetResourceGroupId '/subscriptions/0000/resourceGroups/acme-rg'" in script
+
+
+def test_azure_agent_based_replication_carries_the_plan(tmp_path):
+    project = _project(tmp_path, "azure")
+    files = build_handoff(project, _outputs(tmp_path, project))
+    bodies = {k: json.loads(v) for k, v in files.items() if k.startswith("azure-replicate/")}
+    assert sorted(bodies) == ["azure-replicate/prod-db-01.json", "azure-replicate/prod-web-01.json",
+                              "azure-replicate/prod-web-02.json"]
+    db = bodies["azure-replicate/prod-db-01.json"]
+    d = db["properties"]["providerSpecificDetails"]
+    assert db["__display_name"] == "prod-db-01" and d["instanceType"] == "InMageRcm"
+    assert d["targetResourceGroupId"] == "/subscriptions/0000/resourceGroups/acme-rg"
+    assert d["targetNetworkId"].endswith("/virtualNetworks/acme") and d["targetSubnetName"].startswith("acme-private-")
+    assert d["targetVmName"] == "prod-db-01" and d["targetVmSize"]
+    # Site Recovery's interfaces have no security group; --attach-nsg puts them in the planned one.
+    assert db["__nsg_id"].startswith("/subscriptions/0000/nsg/acme-")
+    # Looked up live by the script: the appliance's machine, process server, credential, policy and cache.
+    assert {d["fabricDiscoveryMachineId"], d["processServerId"], d["runAsAccountId"],
+            db["properties"]["policyId"], d["disksDefault"]["logStorageAccountId"]} == {
+        "__MACHINE__", "__PROCESS_SERVER__", "__RUN_AS__", "__POLICY__", "__CACHE__"}
+    script = files["azure-replicate.sh"]
+    assert script.startswith("#!/usr/bin/env bash") and "--dry-run" in script
+    assert "instanceType=='InMageRcm'" in script and "replicationProtectedItems" in script
+    # Seen on Azure (error 28176): the cache account refuses keys, so the vault needs its own identity there.
+    assert '"type":"SystemAssigned"' in script and '"Storage Blob Data Contributor"' in script
+    assert "principalId=='$PRINCIPAL'" in script and "--assignee \"" not in script
+    assert "--attach-nsg" in script and "--network-security-group" in script and '"$name-test"' in script
+
+
+def test_the_azure_replicate_script_is_written_executable(tmp_path):
+    project = _project(tmp_path, "azure")
+    paths = {p.name: p for p in write_handoff(project, _outputs(tmp_path, project))}
+    assert paths["azure-replicate.sh"].stat().st_mode & 0o111
 
 
 def test_google_writes_a_target_defaults_body_per_server(tmp_path):
@@ -76,7 +113,11 @@ def test_the_machines_are_left_out_of_the_apply(tmp_path):
     assert aws == ["-exclude=aws_instance.prod_web_01", "-exclude=aws_instance.prod_web_02",
                    "-exclude=aws_instance.prod_db_01"]
     azure = exclude_args(_project(tmp_path, "azure"))
-    assert "-exclude=azurerm_windows_virtual_machine.prod_db_01" in azure and len(azure) == 3
+    assert "-exclude=azurerm_windows_virtual_machine.prod_db_01" in azure
+    # Azure Migrate makes its own network interfaces; the planned ones would be left unused (ADR 0114).
+    assert "-exclude=azurerm_network_interface.prod_db_01" in azure
+    assert "-exclude=azurerm_network_interface_security_group_association.prod_db_01" in azure
+    assert len(azure) == 9
 
 
 def test_outputs_from_before_the_apply_are_refused(tmp_path):

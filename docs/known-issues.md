@@ -443,6 +443,86 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** the azurerm provider for Terraform accepts only RSA keys for `admin_ssh_key`. Nothing in the generated project said so.
 - **Fix:** the variable now says RSA and refuses anything else at `plan` with the command to make one (`ssh-keygen -t rsa -b 3072`); the README says so too.
 - **Status:** Fixed (ADR 0106). Seen 29 Nov 2026.
+
+### KI-124
+**Azure Migrate hand-off: Az.Migrate can't replicate physical servers or VMs in other clouds.**
+
+- **Message:** `Cannot validate argument on parameter 'SourceMachineType'. The argument "Physical" does not belong to the set "VMware,HyperV"`, from `Get-AzMigrateDiscoveredServer` (Az.Migrate 3.2.0).
+- **Cause:** the old `azure-migrate-replicate.ps1` used Az.Migrate, which covers VMware (agentless) and Hyper-V only. Physical servers and AWS or Google VMs go through the replication appliance (agent-based, Site Recovery `InMageRcm`).
+- **Fix:** `handoff/azure-replicate.sh` creates the `InMageRcm` replicated items through the Site Recovery API, as the portal does. The PowerShell script is kept for VMware only.
+- **Status:** Fixed (ADR 0114). Seen 1 Dec 2026.
+
+### KI-125
+**Azure Migrate replication appliance: "The server has only 4 CPU cores".**
+
+- **Symptom:** the appliance's prerequisites stop at "Memory and CPU validation failed" on an 8-vCPU Google `e2` machine.
+- **Cause:** the check counts physical cores, and Google shows 8 vCPUs as 4 cores with 2 threads each.
+- **Fix:** give the appliance 16 vCPUs (`e2-highcpu-16`, 16 GB). It also needs Windows Server 2022, 16 GB and two disks: 80 GB and 620 GB, or at least 600 GB free on one drive for its cache.
+- **Status:** Workaround. Seen 1 Dec 2026.
+
+### KI-126
+**Azure Migrate replication appliance: installer stops at "IIS URL Rewrite Module 2 installation failed" (exit -8).**
+
+- **Symptom:** `DRInstaller.ps1` enables IIS, prints "You must restart this server", then fails on the URL Rewrite module.
+- **Cause:** the IIS role needs a restart before the module installs, and the installer doesn't restart.
+- **Fix:** restart Windows and run `DRInstaller.ps1` again; the second run completes. Later, if registering the process server fails with `FailedToStopServices` (a service stuck starting), click **Retry**: it succeeded on the second try.
+- **Status:** Workaround. Seen 1 Dec 2026.
+
+### KI-127
+**Azure Migrate appliance sign-in: "You don't have access to this", then AADSTS 530035.**
+
+- **Symptom:** registering the appliance uses a device code. With a personal Microsoft account (e.g. Gmail-based), the sign-in says "You don't have access to this". Signed in to the right directory, it fails with error code 530035.
+- **Cause:** the device-code page signs a personal account in to its own home, not the directory holding the subscription. And Entra ID security defaults block device-code sign-in.
+- **Fix:** open `https://login.microsoftonline.com/<directory domain>/oauth2/deviceauth` (e.g. `kskdev87gmail.onmicrosoft.com`) instead of `microsoft.com/devicelogin`, and enter the code there. Turn security defaults off (Entra ID → Properties → Manage security defaults) only for the registration, and back on straight after. The code lasts 5 minutes; don't refresh or go back on the page (AADSTS900561).
+- **Status:** Workaround (how Entra ID works). Seen 1 Dec 2026.
+
+### KI-128
+**Azure Migrate appliance: friendly name longer than 14 characters refused.**
+
+- **Symptom:** "Failed to save the Appliance details", or the field stops accepting characters.
+- **Fix:** 14 characters at most (e.g. `azmig-repl-01`). It can't be changed after registration.
+- **Status:** Limitation. Seen 1 Dec 2026.
+
+### KI-129
+**Azure Migrate appliance: a Linux server fails validation.**
+
+- **Messages, in the order seen:** a WMI error ("The client cannot connect to the destination…"); then `Unable to connect to server … Error code: 'TimedOut'`; then `Permission denied (password).`
+- **Causes:** the credential's operating system defaults to **Windows**, so the appliance tried WMI; the source's firewall allowed SSH only from the administrator's address; and the saved password didn't match root's.
+- **Fix:** add the credential as **Linux** with user `root`; allow SSH from the appliance's address to the source; set root's password with a terminal (`gcloud compute ssh … -- -t 'sudo passwd root'`) and allow password logins from the appliance's address only (`Match Address` in `sshd_config.d`). Check the source's `journalctl -u sshd` for `Accepted password for root from <appliance>`.
+- **Status:** Workaround. Seen 1 Dec 2026.
+
+### KI-130
+**Azure Migrate replication fails with 28176: storage account doesn't allow key based authentication.**
+
+- **Message:** `The storage account '<cache account>' provided does not allow key based authentication and it does not have vault Managed System Identity configured.`
+- **Cause:** the project's cache storage account has shared-key access off, so Site Recovery must use the vault's managed identity, and the vault had none. Granting it, then starting replication 10 seconds later, still failed: new role assignments take minutes to apply.
+- **Fix:** `azure-replicate.sh` gives the vault a system-assigned identity with Contributor and Storage Blob Data Contributor on the cache account only, then waits 5 minutes after new grants. Started 3 minutes after the grants, replication worked.
+- **Status:** Fixed (ADR 0114). Seen 1 Dec 2026.
+
+### KI-131
+**Azure Migrate: preparing a source server from another cloud.**
+
+- **Google's Ubuntu images:** their kernel (`6.8.0-*-gcp`) isn't on Microsoft's supported list, which needs an exact match for Ubuntu. Booting a listed generic kernel instead (`5.15.0-161-generic`) stopped at GRUB's `grub>` prompt, twice. Use a distribution whose image runs its stock kernel, such as RHEL.
+- **RHEL 9.9:** not yet on Microsoft's list; 9.0–9.8 are. Google's `rhel-9` family moved to 9.9 in November 2026; the image `rhel-9-v20260310` is 9.7.
+- **No Azure VM agent:** the migrated VM booted, but run-command failed with `VMAgentStatusCommunicationError`, and Azure Migrate's `LinuxAHBExtension` failed. Install `WALinuxAgent` on the source before replicating.
+- **Google's guest environment** stays installed and fails every few seconds on Azure, filling the serial log. Remove it after cutover (or before, if the source can do without it).
+- **Status:** Workaround. Seen 1 Dec 2026.
+
+### KI-132
+**Azure Migrate: the migrated server has no security group.**
+
+- **Symptom:** the test VM's network interface (`nic-<vm>-00-test`) has no NSG, and the subnet has none either; the planned interface with `<project>-app-nsg` sat unused.
+- **Cause:** Site Recovery creates its own interface, and its replication input has no field for a security group.
+- **Fix:** the planned interface and its group link are left out of the network apply, and `azure-replicate.sh --attach-nsg` puts each migrated server's interface (test or cutover) in its planned group. Proven on the test VM.
+- **Status:** Fixed (ADR 0114). Seen 1 Dec 2026.
+
+### KI-133
+**Azure Migrate: a migrated server behind a load balancer isn't in its backend pool.**
+
+- **Cause:** as KI-132: Site Recovery's interface isn't the planned one, so the backend pool link doesn't apply to it.
+- **What to do:** after cutover, add each load-balanced server's interface to its pool (`az network nic ip-config address-pool add`). Not run for real; the run had no load balancer.
+- **Status:** Open. Found 1 Dec 2026.
+
 ## Oracle Cloud
 
 ### KI-096

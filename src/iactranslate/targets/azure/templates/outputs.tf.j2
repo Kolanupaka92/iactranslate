@@ -24,6 +24,15 @@ output "subnet_names" {
   }
 }
 
+output "security_group_ids" {
+  description = "Map of security group name in the plan to its ID (the hand-off puts each migrated server in its group, ADR 0114)."
+  value = {
+{% for sg in network.security_groups %}
+    "{{ sg.name }}" = azurerm_network_security_group.{{ sg.resource_name }}.id
+{% endfor %}
+  }
+}
+
 output "vm_ids" {
   description = "Map of source VM name to migrated VM ID."
   value = {

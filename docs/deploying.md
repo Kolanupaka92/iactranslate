@@ -24,6 +24,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 and 29 Nov 2026 (ADR 0099, 0100, 0106) |
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
+| [MOP-AZ-MIGRATE](#mop-az-migrate--move-servers-with-azure-migrate) | Azure | Azure Migrate replication appliance, from `iactranslate handoff` | Up to a test migration, 1 Dec 2026 (ADR 0114) |
 | [MOP-OCI-TF](#mop-oci-tf--oracle-cloud-with-terraform) | Oracle Cloud | Terraform / OpenTofu | Yes, 28–29 Nov 2026 (ADR 0103–0105) |
 | [MOP-DO-TF](#mop-do-tf--digitalocean-with-terraform) | DigitalOcean | Terraform / OpenTofu | Yes, 29 Nov 2026 (ADR 0107) |
 | [MOP-NTNX-TF](#mop-ntnx-tf--nutanix-ahv-with-terraform) | Nutanix AHV | Terraform / OpenTofu | No |
@@ -288,6 +289,30 @@ iactranslate builds the landing zone; MGN copies the servers into it (ADR 0111).
 4. `pulumi preview --diff` → all unchanged.
 5. Verify as MOP-AZ-TF step 6.
 6. `pulumi destroy`, `pulumi stack rm`. A stack from before ADR 0099 renames everything on update: destroy it first ([KI-085](known-issues.md#ki-085)).
+
+---
+
+## MOP-AZ-MIGRATE — move servers with Azure Migrate
+
+**Run for real:** yes, up to a test migration, 1 Dec 2026 (ADR 0114). One RHEL 9.7 server running on Google was discovered by the replication appliance, replicated by `azure-replicate.sh` into the planned subnet at the planned size, test-migrated, and put in its planned security group. Networking inside the migrated guest, Windows sources, load balancers and cutover are not proven.
+
+For physical servers, Hyper-V, and VMs in AWS or Google. For VMware VMs, `handoff/azure-migrate-replicate.ps1` (Az.Migrate) is the agentless path; it has not been run for real. Sign in as MOP-AZ-TF step 1.
+
+1. **Prepare each source server** ([KI-131](known-issues.md#ki-131)): an OS and kernel on Microsoft's supported list (exact kernel for Ubuntu; RHEL 9.0–9.8), Azure's Linux agent (`WALinuxAgent`) installed, 64-bit, one boot disk.
+2. **Build the network without the machines.**
+   - `iactranslate handoff <project>` writes `handoff/exclude.args`: each VM, its network interface and its security-group link.
+   - `tofu plan -out=net.tfplan $(cat handoff/exclude.args)`, read it: no VMs or network interfaces. `tofu apply net.tfplan`.
+   - `tofu output -json > outputs.json`, then `iactranslate handoff <project> --outputs outputs.json`.
+3. **Create the migration project** in the portal: Azure Migrate (shown as Azure Catalyst) → Create project, in its own resource group. Then Migration and modernization → Discover → Azure VM → "Physical or other (AWS, GCP, Xen, etc.)" → the target region of the network → Create resources. Copy the registration key.
+4. **Build the replication appliance**: a Windows Server 2022 machine with **8 physical cores** (16 vCPUs on Google `e2`), 16 GB and at least 600 GB free on one drive ([KI-125](known-issues.md#ki-125)), reachable from every source on 443 and 9443.
+   - Download `https://aka.ms/V2ARcmApplianceCreationPowershellZip` (3.8 GB, Microsoft-signed), unzip, run `DRInstaller.ps1` as administrator. When it stops at the URL Rewrite module, restart and run it again ([KI-126](known-issues.md#ki-126)).
+   - Open `https://localhost:44368` on the appliance. Connectivity: the address the sources reach. Friendly name: 14 characters at most ([KI-128](known-issues.md#ki-128)).
+5. **Register the appliance** ([KI-127](known-issues.md#ki-127)): turn Entra ID security defaults off, click Login, and enter the code at `https://login.microsoftonline.com/<directory domain>/oauth2/deviceauth`. Wait for the tick, then turn security defaults back on. Retry the process server registration if it fails with `FailedToStopServices`.
+6. **Add the servers** ([KI-129](known-issues.md#ki-129)): tick "I do not have vCenter Server…", add a **Linux** credential (`root`) or a Windows administrator, then each server by IP. Each must show **Validated**. Continue until "Completed appliance configuration successfully"; Azure then lists the appliance's `InMageRcm` fabric and the servers within about 30 minutes.
+7. **Replicate:** `handoff/azure-replicate.sh <migrate-rg> <vault> <credential name> --dry-run`, read the bodies, then without `--dry-run`. It gives the vault a managed identity on the cache account and waits 5 minutes the first time ([KI-130](known-issues.md#ki-130)). Watch the replicated item until `Protected` (the Mobility agent is pushed, then the first copy runs).
+8. **Test migrate:** Azure Migrate → Replications → Test migration, or `POST …/replicationProtectedItems/<vm>/testFailover` with `networkType: VmNetworkAsInput` and the planned network. Then `azure-replicate.sh … --attach-nsg` ([KI-132](known-issues.md#ki-132)). Check the test VM: planned size, subnet, security group, and that it boots (serial log; run-command needs the Azure agent).
+9. **Clean up the test**, then migrate for real per Microsoft's runbook, and run `--attach-nsg` again. Add load-balanced servers to their pools ([KI-133](known-issues.md#ki-133)).
+10. **For a trial, clean up**, in this order, or Azure refuses: test failover clean-up; `POST …/replicationProtectedItems/<vm>/remove`; delete the container mappings; `POST …/replicationFabrics/<fabric>/remove`; then delete the migration resource group and `tofu destroy $(cat handoff/exclude.args)`.
 
 ---
 
