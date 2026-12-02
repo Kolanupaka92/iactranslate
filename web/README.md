@@ -22,6 +22,14 @@ npm run dev --prefix web
 The API must allow the web origin — `IACTRANSLATE_CORS_ORIGINS=http://localhost:3000`.
 Both are configured in `.claude/launch.json` at the repo root.
 
+## Browser smoke tests
+
+With the Python package installed in your active environment and `unzip` on your
+path, run `npx playwright install chromium` once from `web/`, then run
+`npm run test:e2e`. The suite builds the web app and starts a local API with
+test accounts. It checks the landing-page path through a Terraform ZIP download
+with the RVTools sample on desktop and a Kubernetes JSON upload at mobile width.
+
 ## Conventions
 
 **Content lives in `lib/site.ts`, not in the markup.** Every figure on the landing

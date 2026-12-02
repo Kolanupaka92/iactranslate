@@ -524,6 +524,9 @@ export default function Home() {
               <h2 className="mb-4 font-semibold">
                 Your {RENDERER_LABELS[project?.renderer ?? "terraform"].label} project is ready
               </h2>
+              <p className="mb-4 text-sm opacity-80">
+                Review and test the generated infrastructure before cutover.
+              </p>
               <RunSummary result={result} />
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <a

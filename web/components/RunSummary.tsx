@@ -37,7 +37,7 @@ export default function RunSummary({ result }: { result: RunResult }) {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
-          <div className="text-xs uppercase opacity-60">VMs migrated</div>
+          <div className="text-xs uppercase opacity-60">Workloads in plan</div>
           <div className="mt-1 text-2xl font-semibold tabular-nums">{result.vm_count}</div>
         </div>
         <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
