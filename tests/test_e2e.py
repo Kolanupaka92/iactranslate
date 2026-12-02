@@ -27,6 +27,7 @@ SOURCE_FIXTURE = {
     "hyperv": "hyperv_sample.csv",
     "generic": "cmdb_sample.csv",
     "cloud": "cloud_sample.csv",
+    "kubernetes": "k8s_sample.json",
 }
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 MATRIX = [(s, t) for s in SOURCE_FIXTURE for t in list_targets()]

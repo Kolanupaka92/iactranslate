@@ -158,7 +158,7 @@ saml_requests = _saml.create_request_store() if saml_config is not None else Non
 # Replay protection for retried writes (ADR 0051).
 idempotency = IdempotencyStore()
 
-_ALLOWED_SUFFIXES = {".xlsx", ".xls", ".xlsm", ".csv"}
+_ALLOWED_SUFFIXES = {".xlsx", ".xls", ".xlsm", ".csv", ".json"}
 _NAME_RE = re.compile(r"^[A-Za-z0-9 ._-]{1,128}$")
 _UPLOAD_CHUNK = 1024 * 1024  # 1 MiB
 
@@ -1036,7 +1036,7 @@ async def upload(pid: str, file: UploadFile, user: Optional[User] = Depends(curr
 
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in _ALLOWED_SUFFIXES:
-        raise HTTPException(400, f"unsupported file type '{suffix}' (expected .xlsx or .csv)")
+        raise HTTPException(400, f"unsupported file type '{suffix}' (expected .xlsx, .xls, .xlsm, .csv, or .json)")
 
     dest = project.workspace / f"upload{suffix}"
     total = 0

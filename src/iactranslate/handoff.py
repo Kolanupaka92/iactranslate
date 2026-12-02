@@ -38,6 +38,8 @@ import json
 from pathlib import Path
 from typing import Dict, List
 
+from .landing_zone import gcp_labels
+
 SUPPORTED = ("aws", "azure", "gcp")
 
 
@@ -145,13 +147,17 @@ V="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.RecoveryServices/v
 get() { az rest --method get --url "https://management.azure.com$1" --query "$2" -o tsv; }
 need() { [ -n "$2" ] && [ "$2" != None ] || { echo "Not found: $1" >&2; exit 1; }; }
 
-FABRIC="$(get "$V/replicationFabrics?api-version=$API" "value[?properties.customDetails.instanceType=='InMageRcm'] | [0].name")"
+FABRIC="$(get "$V/replicationFabrics?api-version=$API" \
+  "value[?properties.customDetails.instanceType=='InMageRcm'] | [0].name")"
 need "a replication appliance fabric (InMageRcm) in vault $VAULT" "$FABRIC"
 CONTAINER="$(get "$V/replicationFabrics/$FABRIC/replicationProtectionContainers?api-version=$API" "value[0].name")"
 need "a protection container in $FABRIC" "$CONTAINER"
-POLICY="$(get "$V/replicationFabrics/$FABRIC/replicationProtectionContainers/$CONTAINER/replicationProtectionContainerMappings?api-version=$API" "value[?properties.targetProtectionContainerId=='Microsoft Azure'] | [0].properties.policyId")"
+CONTAINER_PATH="$V/replicationFabrics/$FABRIC/replicationProtectionContainers/$CONTAINER"
+POLICY="$(get "$CONTAINER_PATH/replicationProtectionContainerMappings?api-version=$API" \
+  "value[?properties.targetProtectionContainerId=='Microsoft Azure'] | [0].properties.policyId")"
 need "a replication policy mapped to Azure (the appliance's setup creates one)" "$POLICY"
-PROCESS_SERVER="$(get "$V/replicationFabrics/$FABRIC?api-version=$API" "properties.customDetails.processServers[?health=='Normal'] | [0].id")"
+PROCESS_SERVER="$(get "$V/replicationFabrics/$FABRIC?api-version=$API" \
+  "properties.customDetails.processServers[?health=='Normal'] | [0].id")"
 need "a healthy process server on the appliance" "$PROCESS_SERVER"
 SITE="$(az resource list -g "$RG" --resource-type Microsoft.OffAzure/serverSites --query "[0].id" -o tsv)"
 need "the appliance's server site in $RG" "$SITE"
@@ -165,13 +171,15 @@ need "the project's storage account in $RG (replication cache)" "$CACHE"
 if [ "$DRY" = --dry-run ]; then
   echo "Would give vault $VAULT a system-assigned identity with Contributor and Storage Blob Data Contributor on $CACHE"
 else
-  PRINCIPAL="$(az rest --method patch --headers Content-Type=application/json --url "https://management.azure.com$V?api-version=2024-04-01" \
+  PRINCIPAL="$(az rest --method patch --headers Content-Type=application/json \
+    --url "https://management.azure.com$V?api-version=2024-04-01" \
     --body '{"identity":{"type":"SystemAssigned"}}' --query identity.principalId -o tsv)"
   need "the vault's managed identity" "$PRINCIPAL"
   GRANTED=""
   for role in "Contributor" "Storage Blob Data Contributor"; do
     # Filter by principal ID, not --assignee: a new identity isn't in Microsoft Graph for a minute or two.
-    if [ -z "$(az role assignment list --scope "$CACHE" --query "[?principalId=='$PRINCIPAL' && roleDefinitionName=='$role'].id" -o tsv)" ]; then
+    query="[?principalId=='$PRINCIPAL' && roleDefinitionName=='$role'].id"
+    if [ -z "$(az role assignment list --scope "$CACHE" --query "$query" -o tsv)" ]; then
       az role assignment create --assignee-object-id "$PRINCIPAL" --assignee-principal-type ServicePrincipal \
         --role "$role" --scope "$CACHE" --only-show-errors >/dev/null
       GRANTED=yes
@@ -195,7 +203,7 @@ for body in "$HERE"/azure-replicate/*.json; do
       -e "s|__RUN_AS__|$RUN_AS|" -e "s|__CACHE__|$CACHE|" -e '/"__display_name"/d' -e '/"__nsg_id"/d' "$body" > "$out"
   if [ "$DRY" = --dry-run ]; then echo "== $display"; cat "$out"; rm -f "$out"; continue; fi
   az rest --method put --headers Content-Type=application/json --body "@$out" \
-    --url "https://management.azure.com$V/replicationFabrics/$FABRIC/replicationProtectionContainers/$CONTAINER/replicationProtectedItems/$name?api-version=$API"
+    --url "https://management.azure.com$CONTAINER_PATH/replicationProtectedItems/$name?api-version=$API"
   rm -f "$out"
   echo "Replication requested: $display -> $name (watch: Azure Migrate > Replications)"
 done
@@ -274,7 +282,7 @@ def _gcp(p: dict, out: Dict[str, object]) -> Dict[str, str]:
             "networkInterfaces": [{"network": network, "subnetwork": _need(out, "subnet_ids", m["subnet"])}],
             "diskType": "COMPUTE_ENGINE_DISK_TYPE_BALANCED",
             "licenseType": "COMPUTE_ENGINE_LICENSE_TYPE_DEFAULT",
-            "labels": {"migrated-by": "iactranslate", "wave": m["wave"][:63].lower().replace(" ", "-")},
+            "labels": gcp_labels({"migrated-by": "iactranslate", "wave": m["wave"]}),
         }}
         files[f"migrating-vms/{m['label']}.json"] = json.dumps(body, indent=2) + "\n"
     return files

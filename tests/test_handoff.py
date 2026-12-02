@@ -7,6 +7,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
+import subprocess
 
 import pytest
 
@@ -100,12 +102,57 @@ def test_the_azure_replicate_script_is_written_executable(tmp_path):
     assert paths["azure-replicate.sh"].stat().st_mode & 0o111
 
 
+def test_azure_replication_dry_run_resolves_payloads_without_writes(tmp_path):
+    project = _project(tmp_path, "azure")
+    paths = {p.name: p for p in write_handoff(project, _outputs(tmp_path, project))}
+    az = tmp_path / "az"
+    az.write_text(r"""#!/usr/bin/env bash
+case "$*" in
+  'account show '*) echo test-subscription ;;
+  'resource list '*) echo /test/site ;;
+  'storage account list '*) echo /test/cache ;;
+  'rest --method get '*replicationProtectionContainerMappings*) echo /test/policy ;;
+  'rest --method get '*replicationProtectionContainers*) echo container ;;
+  'rest --method get '*processServers*) echo /test/process-server ;;
+  'rest --method get '*replicationFabrics*) echo fabric ;;
+  'rest --method get '*runasaccounts*) echo /test/credential ;;
+  'rest --method get '*machines*) printf '/test/%s\n' "$(printf '%s' "$*" | cut -d "'" -f 2)" ;;
+  *) echo "Unexpected Azure call: $*" >&2; exit 1 ;;
+esac
+""")
+    az.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(paths["azure-replicate.sh"]), "acme-rg", "vault", "credential", "--dry-run"],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    bodies = {}
+    for section in result.stdout.split("== ")[1:]:
+        name, body = section.split("\n", 1)
+        bodies[name] = json.loads(body)
+    assert set(bodies) == {"prod-db-01", "prod-web-01", "prod-web-02"}
+    for name, body in bodies.items():
+        assert set(body) == {"properties"}
+        props = body["properties"]
+        details = props["providerSpecificDetails"]
+        assert props["policyId"] == "/test/policy"
+        assert details["fabricDiscoveryMachineId"] == f"/test/{name}"
+        assert details["processServerId"] == "/test/process-server"
+        assert details["runAsAccountId"] == "/test/credential"
+        assert details["disksDefault"]["logStorageAccountId"] == "/test/cache"
+
+
 def test_google_writes_a_target_defaults_body_per_server(tmp_path):
     project = _project(tmp_path, "gcp")
+    (project / "waves.json").write_text(json.dumps({"waves": [{
+        "name": "Unknown — foundational (data/cache) tier", "workloads": ["prod-db-01"],
+    }]}))
     files = build_handoff(project, _outputs(tmp_path, project))
     body = json.loads(files["migrating-vms/prod_db_01.json"])["computeEngineTargetDefaults"]
     assert body["vmName"] == "prod-db-01" and body["machineType"]
     assert body["networkInterfaces"][0]["network"] == "projects/p/global/networks/acme"
+    assert body["labels"] == {"migrated-by": "iactranslate", "wave": "unknown-foundational-data-cache-tier"}
 
 
 def test_the_machines_are_left_out_of_the_apply(tmp_path):
