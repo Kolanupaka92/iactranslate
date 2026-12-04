@@ -40,5 +40,6 @@ never added in Google) and both clouds were cleaned up, so the migration is stil
 - A plan of the CMDB sample with the machines excluded creates no load balancer: OpenTofu skips
   the instance group, backend service and forwarding rules that depend on them (KI-135). After
   cutover the servers are adopted (ADR 0091) and the load balancer applied around them.
-- The auto-added target project's ID equalling the host project's is from Google's
-  documentation; confirm it on the first real run.
+- The auto-added target project's ID equals the host project's: confirmed on the first real run,
+  which also found the clone needs the migration agent granted use of the service account
+  (KI-138) and that the source OS must be on Google's list (KI-137). See ADR 0117.

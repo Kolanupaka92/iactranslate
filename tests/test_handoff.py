@@ -164,6 +164,20 @@ def test_google_writes_a_target_defaults_body_per_server(tmp_path):
     assert body["serviceAccount"] == f"acme-{db['attributes']['tier']}@p.iam.gserviceaccount.com"
 
 
+def test_google_lets_the_migration_agent_attach_each_planned_service_account(tmp_path):
+    # Seen on Google (KI-138): the clone runs as the vmmigration service agent and failed with
+    # "does not have access to service account" until it had serviceAccountUser on the tier's account.
+    project = _project(tmp_path, "gcp")
+    files = build_handoff(project, _outputs(tmp_path, project))
+    script = files["gcp-grant-migrate-agent.sh"]
+    used = {json.loads(v)["computeEngineTargetDefaults"]["serviceAccount"]
+            for k, v in files.items() if k.startswith("migrating-vms/")}
+    assert used and all(f"add-iam-policy-binding {sa} " in script for sa in used)
+    assert script.count("add-iam-policy-binding") == len(used)
+    assert "gcp-sa-vmmigration.iam.gserviceaccount.com" in script
+    assert "roles/iam.serviceAccountUser" in script and "PROJECT=p" in script
+
+
 def test_google_outputs_carry_each_tiers_service_account(tmp_path):
     outputs = (_project(tmp_path, "gcp") / "outputs.tf").read_text()
     assert 'output "service_account_emails"' in outputs and "google_service_account." in outputs

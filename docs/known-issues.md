@@ -111,6 +111,9 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-133](#ki-133) | Azure Migrate: a migrated server behind a load balancer isn't in its… | Open |
 | [KI-134](#ki-134) | Google Migrate to VMs: a migrated server gets none of the planned… | Fixed |
 | [KI-135](#ki-135) | Google Migrate to VMs: a load balancer is left out along with its machines | Open |
+| [KI-136](#ki-136) | Comparing clouds, the assessment and the executive report ignored an uploaded usage history | Fixed |
+| [KI-137](#ki-137) | Google Migrate to VMs: "Unsupported operating system: amazonlinux2023" | Workaround |
+| [KI-138](#ki-138) | Google Migrate to VMs: the clone "does not have access to service account" | Fixed |
 
 ---
 
@@ -353,6 +356,22 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** `tofu apply $(cat handoff/exclude.args)` creates no instance group, backend service or forwarding rule for a load-balanced tier: OpenTofu skips everything that depends on an excluded machine. Seen in a plan of the CMDB sample (17 resources, no load balancer).
 - **What to do:** after cutover, adopt the migrated servers (`tofu import google_compute_instance.<name> projects/<p>/zones/<zone>/instances/<name>`, ADR 0091), then `tofu apply` without the exclude arguments to create the load balancer around them. Not run for real.
 - **Status:** Open. Found 3 Dec 2026. Azure has the same gap (KI-133).
+
+### KI-137
+**Google Migrate to VMs: "Unsupported operating system: amazonlinux2023".**
+
+- **Symptom:** the first replication copies the disk, then the migrating VM shows `Failed to adapt the operating system of VM "<vm>": Unsupported operating system: amazonlinux2023.12`. No clone can be made.
+- **Cause:** Migrate to Virtual Machines adapts each guest (drivers, Google's guest environment) and supports only the operating systems on its [list](https://cloud.google.com/migrate/virtual-machines/docs/5.0/reference/supported-os-versions). Amazon Linux 2023 is not on it; Amazon Linux 2 is, through an experimental conversion to Rocky Linux 8. The API has no setting to skip adaptation. The hand-off does not know each server's distribution, so it can't warn.
+- **What to do:** check every source OS against Google's list before replicating (MOP-GCP-M2VM step 1). Move Amazon Linux 2023 servers by rebuilding on a supported OS, or with AWS-side tooling.
+- **Status:** Workaround. Found 3 Dec 2026 on a real run; the same run with Ubuntu 24.04 replicated.
+
+### KI-138
+**Google Migrate to VMs: the clone "does not have access to service account".**
+
+- **Symptom:** a test clone or cutover fails after about two minutes with `CLONE_ERROR`: `The user does not have access to service account '<tier>@<project>.iam.gserviceaccount.com'. User: 'service-<number>@gcp-sa-vmmigration.iam.gserviceaccount.com'`.
+- **Cause:** the body sets the tier's own service account (ADR 0115), and the clone runs as Migrate to VMs' service agent, which needs `roles/iam.serviceAccountUser` on that account to attach it.
+- **Fix:** the hand-off now also writes `handoff/gcp-grant-migrate-agent.sh`, which grants the agent that role on each planned service account the bodies use, and nothing else. Run it once before the first clone (MOP-GCP-M2VM).
+- **Status:** Fixed (ADR 0117). Found 3 Dec 2026 on a real run.
 
 ## Azure
 

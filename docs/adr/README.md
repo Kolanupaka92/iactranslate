@@ -124,5 +124,6 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0114](0114-azure-migrate-handoff-proven.md) | Azure Migrate hand-off run for real up to a test migration: Site Recovery replication for physical and other-cloud servers, vault identity, security group after migration | Accepted |
 | [0115](0115-google-handoff-carries-the-plan.md) | Google hand-off carries the planned firewall tag, service account and project; load balancer left out with its machines (KI-135) | Accepted |
 | [0116](0116-usage-history-in-the-console-and-google-commitments.md) | Usage history upload in the console, used by compare, assess and report too; Google committed use priced from its catalog | Accepted |
+| [0117](0117-google-migrate-to-vms-proven.md) | Google Migrate to VMs hand-off run for real up to a test clone: body accepted as written, migration agent granted use of the planned service accounts, Amazon Linux 2023 unsupported | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

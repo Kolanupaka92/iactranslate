@@ -21,6 +21,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AWS-MGN](#mop-aws-mgn--move-servers-with-aws-application-migration-service) | AWS | Application Migration Service, from `iactranslate handoff` | Up to the test launch, 30 Nov 2026 (ADR 0113) |
 | [MOP-GCP-TF](#mop-gcp-tf--google-cloud-with-terraform) | Google Cloud | Terraform / OpenTofu | Yes, 24 and 26 Nov 2026 (ADR 0084, 0092) |
 | [MOP-GCP-PULUMI](#mop-gcp-pulumi--google-cloud-with-pulumi) | Google Cloud | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0097, 0098) |
+| [MOP-GCP-M2VM](#mop-gcp-m2vm--move-servers-with-google-migrate-to-virtual-machines) | Google Cloud | Migrate to Virtual Machines, from `iactranslate handoff` | Up to a test clone, 3 Dec 2026 (ADR 0117) |
 | [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 and 29 Nov 2026 (ADR 0099, 0100, 0106) |
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
@@ -241,6 +242,24 @@ iactranslate builds the landing zone; MGN copies the servers into it (ADR 0111).
 4. `pulumi preview`, read, `pulumi up` (about 90 seconds). Verify as MOP-GCP-TF step 6 with `pulumi preview` in place of `terraform plan`: expect all unchanged.
 5. Windows machines take a few minutes on their first boot: don't restart them before the serial console shows `Running metadata script runner … for "startup" event`.
 6. `pulumi destroy`, `pulumi stack rm`.
+
+## MOP-GCP-M2VM — move servers with Google Migrate to Virtual Machines
+
+**Run for real:** yes, up to a test clone, 3 Dec 2026 (ADR 0117). One Ubuntu 24.04 server on AWS EC2 was replicated and test-cloned into the planned subnet, at the planned size, with the planned network tag, service account and labels; it booted. Windows sources, data disks, cutover and load balancers are not proven.
+
+For VMs in AWS, Azure and VMware. Sign in as MOP-GCP-TF step 1. The calls below use `T=$(gcloud auth print-access-token)` and `S=https://vmmigration.googleapis.com/v1/projects/<project>/locations/<region>/sources/<source>`. In zsh write `${S}:fetchInventory`, with braces: in `$S:fetch…` zsh reads the colon as a modifier and curl gets a broken URL.
+
+1. **Check each source OS** against [Google's list](https://cloud.google.com/migrate/virtual-machines/docs/5.0/reference/supported-os-versions) ([KI-137](known-issues.md#ki-137)). Amazon Linux 2023 is not on it; Amazon Linux 2 only through an experimental conversion.
+2. **Build the network without the machines**, as MOP-AZ-MIGRATE step 2: `tofu apply` with `$(cat handoff/exclude.args)`, `tofu output -json > outputs.json`, `iactranslate handoff <project> --outputs outputs.json`. The load balancer is left out with its machines ([KI-135](known-issues.md#ki-135)).
+3. **Enable the API:** `gcloud services enable vmmigration.googleapis.com --project <project>`, then run `handoff/gcp-grant-migrate-agent.sh` ([KI-138](known-issues.md#ki-138)).
+4. **AWS source** (AWS side): an IAM user with Google's documented policy only (Describe, CreateTags, CreateSnapshot, StopInstances; snapshot reads and deletes conditioned on the tag `m2vm-resource=snapshot`), and an access key. Tag each server, e.g. `m2vm-migrate=true`.
+5. **Add the source** in the console: Migrate to Virtual Machines → Sources → Add source → AWS, the region and the key, inventory tag from step 4. This also creates the host project as a target project. Wait for **Active**.
+6. **Check the inventory:** `curl -H "Authorization: Bearer $T" "${S}:fetchInventory?forceRefresh=true"` lists each tagged server with its `vmId`.
+7. **Create each migrating VM** from its body plus `"sourceVmId": "<vmId>"`: `POST ${S}/migratingVms?migratingVmId=<name>`. Read it back: the target defaults are stored as written.
+8. **Replicate:** `POST ${S}/migratingVms/<name>:startMigration`. Watch `state` and `currentSyncInfo` until `lastSync` has a time and `error` is empty (14 minutes for 2 GB used; most of it post-processing at 99%).
+9. **Test clone:** `POST ${S}/migratingVms/<name>/cloneJobs?cloneJobId=test-1`, wait for `SUCCEEDED`. Check: `gcloud compute instances describe` shows the planned zone, type, subnet, tag, service account and labels, no external address; the serial log shows a login prompt and `GCE Agent Started`.
+10. **Cut over** per Google's runbook (`cutoverJobs`), after deleting the test clone. Then adopt the servers and apply the load balancer (KI-135).
+11. **For a trial, clean up:** delete the clone instance, the migrating VMs, the source; `tofu destroy $(cat handoff/exclude.args)`; on AWS the snapshots tagged `m2vm-resource`, the servers, the access key and the IAM user.
 
 ---
 

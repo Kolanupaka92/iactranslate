@@ -53,7 +53,8 @@ size, subnet, security group, platform, licence and wave. OpenTofu accepts the
 - **AWS MGN run for real up to the test launch (ADR 0113)**. **Azure Migrate run for
   real up to a test migration (ADR 0114)**: the PowerShell script above works for VMware
   only, so physical and other-cloud servers now get `azure-replicate.sh`. Google's body now
-  carries the plan's firewall tag, service account and project (ADR 0115); not yet run end to end.
+  carries the plan's firewall tag, service account and project (ADR 0115); **Google Migrate to
+  VMs run for real up to a test clone (ADR 0117)**.
 - MGN requires the source server's IP address or FQDN on a server row; the import
   matches by `mgn:server:user-provided-id`, the inventory name, and the replication
   agent supplies the address.
