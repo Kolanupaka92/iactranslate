@@ -57,3 +57,43 @@ for (const { name, viewport, source } of journeys) {
     expect(files).toEqual(expect.arrayContaining(["main.tf", "waves.json"]));
   });
 }
+
+test("a usage history sizes the plan and survives the upload", async ({ page }, testInfo) => {
+  const dir = testInfo.outputPath();
+  const fs = await import("node:fs");
+  fs.mkdirSync(dir, { recursive: true });
+  const inventory = path.join(dir, "vmInfo.csv");
+  fs.writeFileSync(
+    inventory,
+    "MachineId,MachineName,TotalDiskAllocatedGiB,AllocatedProcessorCoreCount,MemoryGiB,OsName\n" +
+      "vm-101,web-1,100,8,32,Ubuntu 22.04\nvm-102,web-2,100,8,32,Ubuntu 22.04\n",
+  );
+  const rows = Array.from({ length: 60 }, (_, i) => {
+    const h = i * 12;
+    const day = String(1 + Math.floor(h / 24)).padStart(2, "0");
+    const hour = String(h % 24).padStart(2, "0");
+    return `vm-101,2026-10-${day} ${hour}:00:00+00:00,5,10,`;
+  });
+  const history = path.join(dir, "perfInfo.csv");
+  fs.writeFileSync(
+    history,
+    "MachineId,TimeStamp,CpuUtilizationPercentage,MemoryUtilizationPercentage(optional),AvailableMemoryBytes\n" +
+      rows.join("\n") +
+      "\n",
+  );
+
+  await page.goto("/console");
+  await signIn(page);
+  await page.getByPlaceholder(/Project name/).fill("usage-history");
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  const upload = page.locator('input[type="file"]').first();
+  await expect(upload).toBeEnabled();
+  await upload.setInputFiles(inventory);
+  await expect(page.getByText("Uploaded: vmInfo.csv")).toBeVisible();
+
+  await page.getByLabel("Usage history file").setInputFiles(history);
+  await expect(page.getByText(/Sizing from perfInfo\.csv \(1 machine\) at the 95th percentile over 30 days/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Generate Terraform project", exact: true }).click();
+  await expect(page.getByText(/1 of 2 workloads sized from the uploaded usage history/)).toBeVisible();
+});

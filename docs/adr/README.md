@@ -122,5 +122,7 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0112](0112-proxmox-and-kubevirt-deployed.md) | Proxmox VE and KubeVirt deployed for real: firewall turned on, small on-premises sizes, runStrategy | Accepted |
 | [0113](0113-mgn-handoff-proven.md) | AWS MGN hand-off run for real up to the test launch: Linux licensing fixed, MGN set-up and agent credentials | Accepted |
 | [0114](0114-azure-migrate-handoff-proven.md) | Azure Migrate hand-off run for real up to a test migration: Site Recovery replication for physical and other-cloud servers, vault identity, security group after migration | Accepted |
+| [0115](0115-google-handoff-carries-the-plan.md) | Google hand-off carries the planned firewall tag, service account and project; load balancer left out with its machines (KI-135) | Accepted |
+| [0116](0116-usage-history-in-the-console-and-google-commitments.md) | Usage history upload in the console, used by compare, assess and report too; Google committed use priced from its catalog | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

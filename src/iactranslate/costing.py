@@ -263,8 +263,7 @@ class CostBreakdown(BaseModel):
 def _commitments(plan: MigrationPlan, cloud: str, total: float) -> Tuple[List[CommitmentOption], Optional[str]]:
     name = pricing.COMMITMENT_NAMES.get(cloud)
     if name is None:
-        return [], ("No commitment pricing for this cloud yet." if cloud != "gcp" else
-                    "Committed use discounts are not priced yet for Google Cloud.")
+        return [], "No commitment pricing for this cloud yet."
     if not plan.live_pricing_requested:
         return [], "Commitment prices need live pricing (IACTRANSLATE_PRICING=live)."
     out: List[CommitmentOption] = []

@@ -49,7 +49,8 @@ from available bytes; missing and thin histories are named.
 - Estimates fall for machines whose history shows they are over-provisioned,
   and are only as good as the history: a quiet month sizes too small. The
   coverage findings and the evidence record say so.
-- The console has no upload control for the performance file yet; the API
-  does.
+- The console uploads the performance file under step 2, with the percentile
+  and period, and comparing clouds, the assessment and the report size from it
+  as the run does (ADR 0116, KI-136).
 - Not done: disk IOPS and throughput (Azure Migrate also sizes disks from
   them), and a comfort factor beyond the target-utilization headroom.

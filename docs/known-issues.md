@@ -95,6 +95,22 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-117](#ki-117) | Proxmox: firewall rules created but not enforced | Fixed |
 | [KI-118](#ki-118) | Proxmox, Nutanix: small VMs planned at 4 GiB | Fixed |
 | [KI-119](#ki-119) | KubeVirt: spec.running is deprecated | Fixed |
+| [KI-120](#ki-120) | MGN import rejects Linux servers: "LI licensing is not supported for… | Fixed |
+| [KI-121](#ki-121) | MGN stays "Account not initialized" after `initialize-service` | Workaround |
+| [KI-122](#ki-122) | MGN agent install fails at the last step: `ExpiredTokenException` | Workaround |
+| [KI-123](#ki-123) | MGN test and cutover launches fail on a Free plan | Limitation of the Free plan |
+| [KI-124](#ki-124) | Azure Migrate hand-off: Az.Migrate can't replicate physical servers or… | Fixed |
+| [KI-125](#ki-125) | Azure Migrate replication appliance: "The server has only 4 CPU cores" | Workaround |
+| [KI-126](#ki-126) | Azure Migrate replication appliance: installer stops at "IIS URL… | Workaround |
+| [KI-127](#ki-127) | Azure Migrate appliance sign-in: "You don't have access to this", then… | Workaround |
+| [KI-128](#ki-128) | Azure Migrate appliance: friendly name longer than 14 characters refused | Limitation |
+| [KI-129](#ki-129) | Azure Migrate appliance: a Linux server fails validation | Workaround |
+| [KI-130](#ki-130) | Azure Migrate replication fails with 28176: storage account doesn't… | Fixed |
+| [KI-131](#ki-131) | Azure Migrate: preparing a source server from another cloud | Workaround |
+| [KI-132](#ki-132) | Azure Migrate: the migrated server has no security group | Fixed |
+| [KI-133](#ki-133) | Azure Migrate: a migrated server behind a load balancer isn't in its… | Open |
+| [KI-134](#ki-134) | Google Migrate to VMs: a migrated server gets none of the planned… | Fixed |
+| [KI-135](#ki-135) | Google Migrate to VMs: a load balancer is left out along with its machines | Open |
 
 ---
 
@@ -323,6 +339,20 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** the first apply in a new project fails because the Compute Engine or IAM API is disabled.
 - **Fix:** `gcloud services enable compute.googleapis.com iam.googleapis.com --project <project>`.
 - **Status:** Workaround. The README says so.
+
+### KI-134
+**Google Migrate to VMs: a migrated server gets none of the planned firewall rules or identity.**
+
+- **Cause:** `migrating-vms/<vm>.json` had no `networkTags`, so no planned firewall rule (each selects machines by tag) applied to the migrated server; no `serviceAccount`, so it ran as the default Compute Engine account; and `targetProject` was the placeholder `PROJECT_ID`.
+- **Fix:** the body now carries the planned security group as its network tag, the tier's service account (new output `service_account_emails`), and the project taken from `network_id`. Regenerate the project and the hand-off.
+- **Status:** Fixed (ADR 0115). Found 2 Dec 2026 preparing a real run; the migration itself not run yet.
+
+### KI-135
+**Google Migrate to VMs: a load balancer is left out along with its machines.**
+
+- **Symptom:** `tofu apply $(cat handoff/exclude.args)` creates no instance group, backend service or forwarding rule for a load-balanced tier: OpenTofu skips everything that depends on an excluded machine. Seen in a plan of the CMDB sample (17 resources, no load balancer).
+- **What to do:** after cutover, adopt the migrated servers (`tofu import google_compute_instance.<name> projects/<p>/zones/<zone>/instances/<name>`, ADR 0091), then `tofu apply` without the exclude arguments to create the load balancer around them. Not run for real.
+- **Status:** Open. Found 3 Dec 2026. Azure has the same gap (KI-133).
 
 ## Azure
 
@@ -791,6 +821,14 @@ MOP ([Deploying](deploying.md)) links here by ID.
 
 - **Symptom:** every machine gets a 30 GB boot disk regardless of its size.
 - **Status:** Fixed (ADR 0089). A bare "Provisioned" header is still not read: its unit is unknown.
+
+### KI-136
+**Comparing clouds, the assessment and the executive report ignored an uploaded usage history.**
+
+- **Symptom:** with a performance history uploaded, the generated project sized machines from use, but **Compare clouds**, **Assess** and the executive report still priced their allocation, so the numbers disagreed.
+- **Cause:** those three parsed the inventory without the stored history; only the run applied it.
+- **Fix:** all of them now size from the history, with the same percentile and period as the run.
+- **Status:** Fixed (ADR 0116). Found 3 Dec 2026.
 
 ## The hosted service
 

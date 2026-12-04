@@ -133,3 +133,24 @@ def test_the_api_takes_a_performance_file_and_sizes_from_it(tmp_path):
     web = next(i for i in summary["instances"] if i["vm"] == "web-1")
     assert web["sized_from_history"] and web["basis"] == "observed"
     assert client.delete(f"/projects/{pid}/performance").json()["performance"] is None
+
+
+def test_comparing_clouds_sizes_from_the_history_as_the_run_does(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from iactranslate.api.main import app
+    client = TestClient(app)
+    pid = client.post("/projects", json={"name": "perf-compare", "target": "aws"}).json()["id"]
+    assert client.post(f"/projects/{pid}/upload", files={"file": ("vmInfo.csv", VMINFO)}).status_code == 200
+
+    def aws_cost():
+        rec = client.post(f"/projects/{pid}/recommend")
+        assert rec.status_code == 200, rec.text
+        return next(s for s in rec.json()["ranked"] if s["cloud"] == "aws")["total_monthly_cost_usd"]
+
+    allocated = aws_cost()
+    quiet = _perf(_series("vm-101", [3.0] * 60, mems=[10.0] * 60))
+    assert client.post(f"/projects/{pid}/performance", files={"file": ("perfInfo.csv", quiet)}).status_code == 200
+    # Before ADR 0109's follow-up the comparison ignored the history and priced allocation.
+    assert aws_cost() < allocated
+    assert client.post(f"/projects/{pid}/assess").status_code == 200

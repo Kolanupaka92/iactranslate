@@ -536,8 +536,9 @@ def monthly_cost(
 # AWS EC2 Reserved Instances, standard, no upfront (the Price List API's
 # `Reserved` terms, the same product records the on-demand price comes from).
 # Shown beside on-demand, never applied to the estimate: a discount the customer
-# has not bought is not their price. Google's committed-use prices are separate
-# catalog entries, not looked up yet, so Google shows none rather than a guess.
+# has not bought is not their price. Google: resource-based committed use
+# discounts, the catalog's "Commitment v1: <family> Cpu|Ram in <area> for N
+# Year(s)" entries per vCPU and GB, per region (ADR 0116).
 
 _HOURS_IN = {1: 8760, 3: 26280}
 
@@ -586,10 +587,57 @@ def _aws_commitment(instance_type: str, region: str, years: int) -> Optional[flo
     return None
 
 
-_COMMITMENT_FETCHERS = {"azure": _azure_commitment, "aws": _aws_commitment}
+#: Shared-core sizes take no committed use discount; they stay at on-demand. M1 is
+#: published as "Memory-optimized" without its family name, so it finds no entry
+#: and stays at on-demand too, rather than be matched by guesswork.
+_GCP_SHARED_CORE = ("e2-micro", "e2-small", "e2-medium", "f1-micro", "g1-small")
+
+
+def _gcp_commit_rate(skus: list, region: str, family: str, kind: str, years: int) -> Optional[float]:
+    """USD per vCPU-hour (kind 'Cpu') or GB-hour ('Ram') on a `years`-year resource commitment."""
+    usage = {1: "Commit1Yr", 3: "Commit3Yr"}[years]
+    prefix = "Commitment v1: "
+    for sku in skus:
+        cat = sku.get("category", {})
+        if cat.get("usageType") != usage or cat.get("resourceFamily") != "Compute":
+            continue
+        if region not in sku.get("serviceRegions", []):
+            continue
+        desc = sku.get("description", "")
+        words = desc[len(prefix):].split() if desc.startswith(prefix) else []
+        if words and words[0] == family and f" {kind} in " in desc and "Sole Tenancy" not in desc:
+            price = _gcp_sku_unit_price(sku)
+            if price is not None:
+                return price
+    return None
+
+
+def _gcp_commitment(instance_type: str, region: str, years: int) -> Optional[float]:
+    api_key = os.getenv("IACTRANSLATE_GCP_BILLING_API_KEY")
+    family = _gcp_family(instance_type)
+    if not api_key or not family or instance_type in _GCP_SHARED_CORE:
+        return None
+    try:
+        from .targets import get_target  # lazy: recover vCPU/RAM for the machine type
+
+        spec = get_target("gcp").spec_of(instance_type)
+    except Exception:  # noqa: BLE001
+        return None
+    if spec is None:
+        return None
+    skus = _gcp_fetch_skus(api_key)
+    cpu = _gcp_commit_rate(skus, region, family, "Cpu", years)
+    ram = _gcp_commit_rate(skus, region, family, "Ram", years)
+    if cpu is None or ram is None:
+        return None
+    return round(spec.vcpu * cpu + spec.memory_gib * ram, 6)
+
+
+_COMMITMENT_FETCHERS = {"azure": _azure_commitment, "aws": _aws_commitment, "gcp": _gcp_commitment}
 
 #: What each cloud calls the commitment priced here.
-COMMITMENT_NAMES = {"azure": "Reserved VM Instances", "aws": "EC2 Reserved Instances (standard, no upfront)"}
+COMMITMENT_NAMES = {"azure": "Reserved VM Instances", "aws": "EC2 Reserved Instances (standard, no upfront)",
+                    "gcp": "Committed use discounts (resource-based)"}
 
 
 def live_commitment_hourly(cloud: str, instance_type: str, region: str, years: int) -> Optional[float]:

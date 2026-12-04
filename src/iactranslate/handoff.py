@@ -25,7 +25,8 @@ The flow:
      server in its planned security group (ADR 0114). `handoff/azure-migrate-replicate.ps1`
      is for VMware VMs only (Az.Migrate's discovery takes VMware or Hyper-V).
    - Google: `handoff/migrating-vms/<vm>.json`, a `computeEngineTargetDefaults`
-     body per server for the VM Migration API.
+     body per server for the VM Migration API, with the planned network tag, service
+     account and project (ADR 0115).
 
 Inputs are the project's `graph.json` and `waves.json`, which carry each
 machine's size, subnet, security group and wave.
@@ -35,6 +36,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from pathlib import Path
 from typing import Dict, List
 
@@ -272,18 +274,30 @@ def _gcp(p: dict, out: Dict[str, object]) -> Dict[str, str]:
     network = out.get("network_id")
     if not network:
         raise HandoffError("the outputs have no network_id; apply the network first")
+    # The network's own ID names the project it was applied in; Migrate to Virtual Machines adds the
+    # host project as a target project under its own ID (ADR 0115).
+    found = re.match(r"projects/([^/]+)/", str(network))
+    if not found:
+        raise HandoffError(f"network_id does not name a project: {network}")
+    project_id = found.group(1)
+    accounts = out.get("service_account_emails") or {}
     files = {}
     for m in p["machines"]:
-        body = {"displayName": m["name"], "computeEngineTargetDefaults": {
+        defaults = {
             "vmName": m["label"].replace("_", "-")[:63],
-            "targetProject": "projects/PROJECT_ID/locations/global/targetProjects/PROJECT_ID",
+            "targetProject": f"projects/{project_id}/locations/global/targetProjects/{project_id}",
             "zone": f"{p['region']}-a",
             "machineType": m["size"],
             "networkInterfaces": [{"network": network, "subnetwork": _need(out, "subnet_ids", m["subnet"])}],
+            # The planned firewall rules select machines by this tag; without it none of them apply.
+            "networkTags": [m["security_group"]] if m["security_group"] else [],
             "diskType": "COMPUTE_ENGINE_DISK_TYPE_BALANCED",
             "licenseType": "COMPUTE_ENGINE_LICENSE_TYPE_DEFAULT",
             "labels": gcp_labels({"migrated-by": "iactranslate", "wave": m["wave"]}),
-        }}
+        }
+        if isinstance(accounts, dict) and accounts.get(m["tier"]):
+            defaults["serviceAccount"] = accounts[m["tier"]]
+        body = {"displayName": m["name"], "computeEngineTargetDefaults": defaults}
         files[f"migrating-vms/{m['label']}.json"] = json.dumps(body, indent=2) + "\n"
     return files
 

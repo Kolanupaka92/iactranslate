@@ -15,6 +15,7 @@ import SignIn from "@/components/SignIn";
 import SourcePicker from "@/components/SourcePicker";
 import RendererPicker, { RENDERER_LABELS } from "@/components/RendererPicker";
 import TargetPicker from "@/components/TargetPicker";
+import PerformanceUpload from "@/components/PerformanceUpload";
 import UploadDropzone from "@/components/UploadDropzone";
 import VerifyEmailBanner from "@/components/VerifyEmailBanner";
 import {
@@ -29,7 +30,9 @@ import {
   listTargets,
   logout,
   recommendClouds,
+  deletePerformance,
   runProject,
+  uploadPerformance,
   uploadFile,
   whoami,
   type Assessment,
@@ -63,7 +66,7 @@ function rendererFor(
   return "terraform";
 }
 
-type Busy = "create" | "upload" | "assess" | "recommend" | "reweight" | "switch" | "run" | "report" | null;
+type Busy = "create" | "upload" | "perf" | "assess" | "recommend" | "reweight" | "switch" | "run" | "report" | null;
 type StepState = "pending" | "active" | "done";
 
 /**
@@ -170,6 +173,7 @@ export default function Home() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [uploaded, setUploaded] = useState(false);
+  const [perfFile, setPerfFile] = useState<File | null>(null);
   const [rec, setRec] = useState<Recommendation | null>(null);
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [result, setResult] = useState<RunResult | null>(null);
@@ -286,6 +290,44 @@ export default function Home() {
     [project],
   );
 
+  const handlePerformance = useCallback(
+    async (f: File, percentile: number, historyDays: number) => {
+      if (!project) return;
+      setBusy("perf");
+      setError(null);
+      try {
+        setProject(await uploadPerformance(project.id, f, percentile, historyDays));
+        setPerfFile(f);
+        // Every figure shown so far priced allocation; they are stale now.
+        setRec(null);
+        setAssessment(null);
+        setResult(null);
+      } catch (e) {
+        fail(e);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [project],
+  );
+
+  const handleRemovePerformance = useCallback(async () => {
+    if (!project) return;
+    setBusy("perf");
+    setError(null);
+    try {
+      setProject(await deletePerformance(project.id));
+      setPerfFile(null);
+      setRec(null);
+      setAssessment(null);
+      setResult(null);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  }, [project]);
+
   const handleAssess = useCallback(async () => {
     if (!project) return;
     setBusy("assess");
@@ -347,8 +389,13 @@ export default function Home() {
           project.name, t, source, undefined, provider, nextRenderer, project.org_id ?? null,
         );
         await uploadFile(fresh.id, file);
+        // The usage history goes with it, or the new cloud would be sized from allocation.
+        const perf = project.performance;
+        const moved = perf && perfFile
+          ? await uploadPerformance(fresh.id, perfFile, perf.percentile, perf.history_days)
+          : fresh;
         void deleteProject(project.id).catch(() => {});
-        setProject(fresh);
+        setProject(moved);
         setTarget(t);
         setRenderer(nextRenderer);
         setResult(null);
@@ -359,7 +406,7 @@ export default function Home() {
         setBusy(null);
       }
     },
-    [project, file, source, provider, renderer, targetInfo, refreshProjects],
+    [project, file, perfFile, source, provider, renderer, targetInfo, refreshProjects],
   );
 
   const handleRun = useCallback(async () => {
@@ -399,6 +446,7 @@ export default function Home() {
   const handleNew = useCallback(() => {
     setProject(null);
     setFile(null);
+    setPerfFile(null);
     setUploaded(false);
     setRec(null);
     setAssessment(null);
@@ -414,6 +462,7 @@ export default function Home() {
     setTarget(p.target);
     setName(p.name);
     setFile(null);
+    setPerfFile(null);
     setUploaded(p.status !== "created");
     setResult(p.result ?? null);
     setRec(null);
@@ -626,6 +675,8 @@ export default function Home() {
             title="Upload your discovery export"
             state={stepState(uploaded, !!project && !uploaded)}
             summary={file?.name ?? (uploaded ? "inventory uploaded" : undefined)}
+            // Stays open: the optional usage history is uploaded here after the inventory.
+            collapseWhenDone={false}
           >
             <UploadDropzone
               onFile={handleFile}
@@ -644,6 +695,17 @@ export default function Home() {
             >
               No export handy? Try the sample inventory (7 VMs)
             </button>
+            {uploaded && (
+              <PerformanceUpload
+                key={project?.id}
+                current={project?.performance ?? null}
+                fileName={perfFile?.name ?? null}
+                busy={busy === "perf"}
+                disabled={busy === "upload"}
+                onUpload={handlePerformance}
+                onRemove={handleRemovePerformance}
+              />
+            )}
           </Section>
 
           <Section

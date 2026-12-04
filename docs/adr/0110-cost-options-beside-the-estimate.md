@@ -52,5 +52,6 @@ year, $0.0340 for 3 years.
 
 - The AWS lookup is written to the Price List API's documented shape and is
   **not yet verified against AWS** (no credentials on the machine that wrote it).
-- Not done: Google committed-use prices, Savings Plans (as opposed to Reserved
+- Google committed use discounts are priced from its catalog (ADR 0116).
+- Not done: Savings Plans (as opposed to Reserved
   Instances), Windows commitment prices, and SQL Server licences.

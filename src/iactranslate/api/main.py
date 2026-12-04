@@ -52,7 +52,7 @@ from ..normalize import normalize
 from ..observability import configure_logging, correlation_id, get_logger, new_correlation_id
 from ..pdf import PdfUnavailable
 from ..pdf import render as render_pdf
-from ..performance import PerformanceFileError, read_performance
+from ..performance import PerformanceFileError, read_performance, with_performance
 from ..pipeline import run_pipeline
 from ..policy import PolicyViolationError, list_policies
 from ..recommend import ScoringWeights, recommend
@@ -532,6 +532,13 @@ def _parse_inventory(project: Project) -> List:
         with _plaintext_upload(project) as readable:
             src = resolve_source(readable, project.source)
             vms = normalize(src.parse(readable, column_map=project.column_map))
+        # Assess, compare and report must size as the run does, from the performance history
+        # when there is one; otherwise they price allocation while the run prices use (ADR 0109).
+        perf = project.performance or {}
+        if perf.get("path"):
+            with _plaintext_file(Path(perf["path"])) as perf_readable:
+                vms = with_performance(vms, perf_readable, int(perf.get("percentile", 95)),
+                                       float(perf.get("history_days", 30)))
     except HTTPException:
         raise
     except Exception:  # noqa: BLE001 — malformed upload must not 500/leak a traceback

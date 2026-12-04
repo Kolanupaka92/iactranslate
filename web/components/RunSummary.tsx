@@ -116,6 +116,14 @@ export default function RunSummary({ result }: { result: RunResult }) {
         </p>
       ) : null}
 
+      {result.sized_from_history_count ? (
+        <p className="text-sm opacity-80">
+          {result.sized_from_history_count} of {result.vm_count} workload
+          {result.vm_count === 1 ? "" : "s"} sized from the uploaded usage history; the rest from
+          their allocation.
+        </p>
+      ) : null}
+
       {result.provider_requested === "anthropic" ? (
         result.provider_used === "anthropic" ? (
           <p className="rounded-lg border border-emerald-600/30 bg-emerald-600/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400">

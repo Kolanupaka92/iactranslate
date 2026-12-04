@@ -82,6 +82,8 @@ export interface RunResult {
    *  was allocated. The estate-level honesty signal: when this is low, any
    *  saving shown is unproven, and the UI says so. */
   measured_sizing_count?: number;
+  /** Workloads sized from an uploaded performance history (ADR 0109). */
+  sized_from_history_count?: number;
   confidence?: ConfidenceSummary;
   instances: InstanceRow[];
   provider_requested?: Provider;
@@ -103,6 +105,15 @@ export interface ProjectSummary {
   /** The caller's role on it (multi-tenant only). */
   role?: string | null;
   owner?: boolean;
+  /** Settings of the performance history it sizes from, if any (ADR 0109). */
+  performance?: PerformanceSettings | null;
+}
+
+export interface PerformanceSettings {
+  percentile: number;
+  history_days: number;
+  /** Machines the file has samples for; only in the upload's answer. */
+  machines?: number;
 }
 
 export interface CloudScore {
@@ -274,6 +285,27 @@ export function uploadFile(
     method: "POST",
     body: form,
   });
+}
+
+/** A performance history to size from: one row per machine per sample (ADR 0109). */
+export function uploadPerformance(
+  projectId: string,
+  file: File,
+  percentile = 95,
+  historyDays = 30,
+): Promise<ProjectSummary> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("percentile", String(percentile));
+  form.append("history_days", String(historyDays));
+  return request(`/projects/${projectId}/performance`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function deletePerformance(projectId: string): Promise<ProjectSummary> {
+  return request(`/projects/${projectId}/performance`, { method: "DELETE" });
 }
 
 export function runProject(projectId: string): Promise<ProjectSummary> {

@@ -13,6 +13,17 @@ output "subnet_ids" {
   }
 }
 
+{% if identity_roles %}
+output "service_account_emails" {
+  description = "Map of tier to its service account, for the server mover (ADR 0115)."
+  value = {
+{% for tier in identity_roles %}
+    "{{ tier }}" = google_service_account.{{ tier }}.email
+{% endfor %}
+  }
+}
+
+{% endif %}
 output "instance_self_links" {
   description = "Map of source VM name to migrated instance self_link."
   value = {

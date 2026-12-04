@@ -40,6 +40,8 @@ def _outputs(tmp_path, project):
         "resource_group_id": "/subscriptions/0000/resourceGroups/acme-rg",
         "vnet_id": "/subscriptions/0000/resourceGroups/acme-rg/providers/Microsoft.Network/virtualNetworks/acme",
         "network_id": "projects/p/global/networks/acme",
+        "service_account_emails": {t: f"acme-{t}@p.iam.gserviceaccount.com"
+                                   for t in ("web", "app", "database", "cache", "other")},
     }
     path = tmp_path / f"outputs-{graph['target']}.json"
     path.write_text(json.dumps({k: {"value": v, "type": "x", "sensitive": False} for k, v in values.items()}))
@@ -153,6 +155,26 @@ def test_google_writes_a_target_defaults_body_per_server(tmp_path):
     assert body["vmName"] == "prod-db-01" and body["machineType"]
     assert body["networkInterfaces"][0]["network"] == "projects/p/global/networks/acme"
     assert body["labels"] == {"migrated-by": "iactranslate", "wave": "unknown-foundational-data-cache-tier"}
+    # Seen on Google (ADR 0115): without these the planned firewall rules and identity never apply,
+    # and the target project was a placeholder.
+    assert body["targetProject"] == "projects/p/locations/global/targetProjects/p"
+    graph = json.loads((project / "graph.json").read_text())
+    db = next(n for n in graph["nodes"] if n["name"] == "prod-db-01")
+    assert body["networkTags"] and body["networkTags"][0] in (project / "security.tf").read_text()
+    assert body["serviceAccount"] == f"acme-{db['attributes']['tier']}@p.iam.gserviceaccount.com"
+
+
+def test_google_outputs_carry_each_tiers_service_account(tmp_path):
+    outputs = (_project(tmp_path, "gcp") / "outputs.tf").read_text()
+    assert 'output "service_account_emails"' in outputs and "google_service_account." in outputs
+
+
+def test_google_refuses_a_network_without_a_project(tmp_path):
+    project = _project(tmp_path, "gcp")
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"network_id": {"value": "acme"}, "subnet_ids": {"value": {}}}))
+    with pytest.raises(HandoffError, match="does not name a project"):
+        build_handoff(project, bad)
 
 
 def test_the_machines_are_left_out_of_the_apply(tmp_path):
