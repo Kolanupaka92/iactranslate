@@ -48,8 +48,9 @@ resource "google_compute_instance" "{{ c.resource_name }}" {
   lifecycle {
     # Data disks are attached in storage.tf. Without this, the two resources
     # fight over them and a later run detaches every data disk. A newer image in
-    # the family must not replace a running server either.
-    ignore_changes = [attached_disk, boot_disk[0].initialize_params[0].image]
+    # the family must not replace a running server either, nor a boot disk size
+    # Google can only set at creation (a migrated server keeps its own; KI-135).
+    ignore_changes = [attached_disk, boot_disk[0].initialize_params[0].image, boot_disk[0].initialize_params[0].size]
   }
 }
 

@@ -108,12 +108,13 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-130](#ki-130) | Azure Migrate replication fails with 28176: storage account doesn't… | Fixed |
 | [KI-131](#ki-131) | Azure Migrate: preparing a source server from another cloud | Workaround |
 | [KI-132](#ki-132) | Azure Migrate: the migrated server has no security group | Fixed |
-| [KI-133](#ki-133) | Azure Migrate: a migrated server behind a load balancer isn't in its… | Open |
+| [KI-133](#ki-133) | Azure Migrate: a migrated server behind a load balancer isn't in its… | Fixed |
 | [KI-134](#ki-134) | Google Migrate to VMs: a migrated server gets none of the planned… | Fixed |
-| [KI-135](#ki-135) | Google Migrate to VMs: a load balancer is left out along with its machines | Open |
+| [KI-135](#ki-135) | Google Migrate to VMs: a load balancer is left out along with its machines | Fixed |
 | [KI-136](#ki-136) | Comparing clouds, the assessment and the executive report ignored an uploaded usage history | Fixed |
 | [KI-137](#ki-137) | Google Migrate to VMs: "Unsupported operating system: amazonlinux2023" | Workaround |
 | [KI-138](#ki-138) | Google Migrate to VMs: the clone "does not have access to service account" | Fixed |
+| [KI-139](#ki-139) | Server movers: empty planned data disks created beside the copied ones | Fixed |
 
 ---
 
@@ -354,8 +355,8 @@ MOP ([Deploying](deploying.md)) links here by ID.
 **Google Migrate to VMs: a load balancer is left out along with its machines.**
 
 - **Symptom:** `tofu apply $(cat handoff/exclude.args)` creates no instance group, backend service or forwarding rule for a load-balanced tier: OpenTofu skips everything that depends on an excluded machine. Seen in a plan of the CMDB sample (17 resources, no load balancer).
-- **What to do:** after cutover, adopt the migrated servers (`tofu import google_compute_instance.<name> projects/<p>/zones/<zone>/instances/<name>`, ADR 0091), then `tofu apply` without the exclude arguments to create the load balancer around them. Not run for real.
-- **Status:** Open. Found 3 Dec 2026. Azure has the same gap (KI-133).
+- **Fix:** after cutover, `handoff/gcp-adopt-migrated.sh` imports each migrated server into the project's own address and saves a plan that builds the load balancer around them. It applies nothing, and stops if the plan would replace or destroy anything. For the import to match, each server is now created under the project's name for it, and a boot disk size different from the plan's no longer replaces the server. Regenerate the hand-off.
+- **Status:** Fixed (ADR 0118), not run for real. Found 3 Dec 2026.
 
 ### KI-137
 **Google Migrate to VMs: "Unsupported operating system: amazonlinux2023".**
@@ -569,8 +570,8 @@ MOP ([Deploying](deploying.md)) links here by ID.
 **Azure Migrate: a migrated server behind a load balancer isn't in its backend pool.**
 
 - **Cause:** as KI-132: Site Recovery's interface isn't the planned one, so the backend pool link doesn't apply to it.
-- **What to do:** after cutover, add each load-balanced server's interface to its pool (`az network nic ip-config address-pool add`). Not run for real; the run had no load balancer.
-- **Status:** Open. Found 1 Dec 2026.
+- **Fix:** the network outputs now include `lb_backend_pool_ids`, and `azure-replicate.sh --attach-nsg` after cutover also puts each load-balanced server's interface in its planned pool. Test servers stay out of the pool. Regenerate the project and the hand-off.
+- **Status:** Fixed (ADR 0118), not run for real. Found 1 Dec 2026.
 
 ## Oracle Cloud
 
@@ -848,6 +849,14 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** those three parsed the inventory without the stored history; only the run applied it.
 - **Fix:** all of them now size from the history, with the same percentile and period as the run.
 - **Status:** Fixed (ADR 0116). Found 3 Dec 2026.
+
+### KI-139
+**Server movers: empty planned data disks created beside the copied ones.**
+
+- **Symptom:** after the network apply with `handoff/exclude.args`, Google and Azure have an empty data disk for each one in the plan, unattached and billed. The mover then copies the servers' own disks.
+- **Cause:** a planned data disk doesn't refer to its machine, so leaving the machine out didn't leave the disk out. On AWS the volume takes the machine's availability zone, so it was skipped with it.
+- **Fix:** `exclude.args` also leaves out each machine's data disks and their attachments, on every cloud. Delete any already created (`<server>-data-<n>` on Google, `<server>-data-<n>` managed disks on Azure).
+- **Status:** Fixed (ADR 0118). Found 4 Dec 2026 reading the hand-off code.
 
 ## The hosted service
 

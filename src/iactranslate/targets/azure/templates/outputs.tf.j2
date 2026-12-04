@@ -33,6 +33,17 @@ output "security_group_ids" {
   }
 }
 
+{% if network.load_balancers %}
+output "lb_backend_pool_ids" {
+  description = "Map of load balancer name to its backend pool ID (the hand-off adds migrated servers, KI-133)."
+  value = {
+{% for lb in network.load_balancers %}
+    "{{ lb.name }}" = azurerm_lb_backend_address_pool.{{ lb.resource_name }}.id
+{% endfor %}
+  }
+}
+
+{% endif %}
 output "vm_ids" {
   description = "Map of source VM name to migrated VM ID."
   value = {

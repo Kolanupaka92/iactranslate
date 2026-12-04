@@ -250,7 +250,7 @@ iactranslate builds the landing zone; MGN copies the servers into it (ADR 0111).
 For VMs in AWS, Azure and VMware. Sign in as MOP-GCP-TF step 1. The calls below use `T=$(gcloud auth print-access-token)` and `S=https://vmmigration.googleapis.com/v1/projects/<project>/locations/<region>/sources/<source>`. In zsh write `${S}:fetchInventory`, with braces: in `$S:fetch…` zsh reads the colon as a modifier and curl gets a broken URL.
 
 1. **Check each source OS** against [Google's list](https://cloud.google.com/migrate/virtual-machines/docs/5.0/reference/supported-os-versions) ([KI-137](known-issues.md#ki-137)). Amazon Linux 2023 is not on it; Amazon Linux 2 only through an experimental conversion.
-2. **Build the network without the machines**, as MOP-AZ-MIGRATE step 2: `tofu apply` with `$(cat handoff/exclude.args)`, `tofu output -json > outputs.json`, `iactranslate handoff <project> --outputs outputs.json`. The load balancer is left out with its machines ([KI-135](known-issues.md#ki-135)).
+2. **Build the network without the machines**, as MOP-AZ-MIGRATE step 2: `tofu apply` with `$(cat handoff/exclude.args)`, `tofu output -json > outputs.json`, `iactranslate handoff <project> --outputs outputs.json`. The load balancer is left out with its machines until step 10 ([KI-135](known-issues.md#ki-135)), and so are the data disks: the mover copies them ([KI-139](known-issues.md#ki-139)).
 3. **Enable the API:** `gcloud services enable vmmigration.googleapis.com --project <project>`, then run `handoff/gcp-grant-migrate-agent.sh` ([KI-138](known-issues.md#ki-138)).
 4. **AWS source** (AWS side): an IAM user with Google's documented policy only (Describe, CreateTags, CreateSnapshot, StopInstances; snapshot reads and deletes conditioned on the tag `m2vm-resource=snapshot`), and an access key. Tag each server, e.g. `m2vm-migrate=true`.
 5. **Add the source** in the console: Migrate to Virtual Machines → Sources → Add source → AWS, the region and the key, inventory tag from step 4. This also creates the host project as a target project. Wait for **Active**.
@@ -258,7 +258,7 @@ For VMs in AWS, Azure and VMware. Sign in as MOP-GCP-TF step 1. The calls below 
 7. **Create each migrating VM** from its body plus `"sourceVmId": "<vmId>"`: `POST ${S}/migratingVms?migratingVmId=<name>`. Read it back: the target defaults are stored as written.
 8. **Replicate:** `POST ${S}/migratingVms/<name>:startMigration`. Watch `state` and `currentSyncInfo` until `lastSync` has a time and `error` is empty (14 minutes for 2 GB used; most of it post-processing at 99%).
 9. **Test clone:** `POST ${S}/migratingVms/<name>/cloneJobs?cloneJobId=test-1`, wait for `SUCCEEDED`. Check: `gcloud compute instances describe` shows the planned zone, type, subnet, tag, service account and labels, no external address; the serial log shows a login prompt and `GCE Agent Started`.
-10. **Cut over** per Google's runbook (`cutoverJobs`), after deleting the test clone. Then adopt the servers and apply the load balancer (KI-135).
+10. **Cut over** per Google's runbook (`cutoverJobs`), after deleting the test clone. Then, from the project directory with the network's state, run `handoff/gcp-adopt-migrated.sh` ([KI-135](known-issues.md#ki-135)). It imports each server and saves `adopt.tfplan`, and stops if anything would be replaced or destroyed. Read the plan: the load balancer is created; the servers get only in-place changes, some of which stop and start them. In the cutover window, `tofu apply adopt.tfplan`. Not run for real (ADR 0118).
 11. **For a trial, clean up:** delete the clone instance, the migrating VMs, the source; `tofu destroy $(cat handoff/exclude.args)`; on AWS the snapshots tagged `m2vm-resource`, the servers, the access key and the IAM user.
 
 ---
@@ -319,7 +319,7 @@ For physical servers, Hyper-V, and VMs in AWS or Google. For VMware VMs, `handof
 
 1. **Prepare each source server** ([KI-131](known-issues.md#ki-131)): an OS and kernel on Microsoft's supported list (exact kernel for Ubuntu; RHEL 9.0–9.8), Azure's Linux agent (`WALinuxAgent`) installed, 64-bit, one boot disk.
 2. **Build the network without the machines.**
-   - `iactranslate handoff <project>` writes `handoff/exclude.args`: each VM, its network interface and its security-group link.
+   - `iactranslate handoff <project>` writes `handoff/exclude.args`: each VM, its network interface, its security-group link and its data disks ([KI-139](known-issues.md#ki-139)).
    - `tofu plan -out=net.tfplan $(cat handoff/exclude.args)`, read it: no VMs or network interfaces. `tofu apply net.tfplan`.
    - `tofu output -json > outputs.json`, then `iactranslate handoff <project> --outputs outputs.json`.
 3. **Create the migration project** in the portal: Azure Migrate (shown as Azure Catalyst) → Create project, in its own resource group. Then Migration and modernization → Discover → Azure VM → "Physical or other (AWS, GCP, Xen, etc.)" → the target region of the network → Create resources. Copy the registration key.
@@ -330,7 +330,7 @@ For physical servers, Hyper-V, and VMs in AWS or Google. For VMware VMs, `handof
 6. **Add the servers** ([KI-129](known-issues.md#ki-129)): tick "I do not have vCenter Server…", add a **Linux** credential (`root`) or a Windows administrator, then each server by IP. Each must show **Validated**. Continue until "Completed appliance configuration successfully"; Azure then lists the appliance's `InMageRcm` fabric and the servers within about 30 minutes.
 7. **Replicate:** `handoff/azure-replicate.sh <migrate-rg> <vault> <credential name> --dry-run`, read the bodies, then without `--dry-run`. It gives the vault a managed identity on the cache account and waits 5 minutes the first time ([KI-130](known-issues.md#ki-130)). Watch the replicated item until `Protected` (the Mobility agent is pushed, then the first copy runs).
 8. **Test migrate:** Azure Migrate → Replications → Test migration, or `POST …/replicationProtectedItems/<vm>/testFailover` with `networkType: VmNetworkAsInput` and the planned network. Then `azure-replicate.sh … --attach-nsg` ([KI-132](known-issues.md#ki-132)). Check the test VM: planned size, subnet, security group, and that it boots (serial log; run-command needs the Azure agent).
-9. **Clean up the test**, then migrate for real per Microsoft's runbook, and run `--attach-nsg` again. Add load-balanced servers to their pools ([KI-133](known-issues.md#ki-133)).
+9. **Clean up the test**, then migrate for real per Microsoft's runbook, and run `--attach-nsg` again. It also puts each load-balanced server in its planned pool ([KI-133](known-issues.md#ki-133); not run for real, ADR 0118). Check: `az network lb address-pool show` lists the servers, and the load balancer's address answers.
 10. **For a trial, clean up**, in this order, or Azure refuses: test failover clean-up; `POST …/replicationProtectedItems/<vm>/remove`; delete the container mappings; `POST …/replicationFabrics/<fabric>/remove`; then delete the migration resource group and `tofu destroy $(cat handoff/exclude.args)`.
 
 ---

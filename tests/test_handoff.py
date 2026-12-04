@@ -30,8 +30,11 @@ def _project(tmp_path, target):
 
 def _outputs(tmp_path, project):
     graph = json.loads((project / "graph.json").read_text())
-    names = {k: [n["name"] for n in graph["nodes"] if n["kind"] == k] for k in ("subnet", "security_group")}
+    names = {k: [n["name"] for n in graph["nodes"] if n["kind"] == k]
+             for k in ("subnet", "security_group", "load_balancer")}
     values = {
+        "lb_backend_pool_ids": {lb: f"/subscriptions/0000/rg/lb/{lb}/backendAddressPools/backendPool"
+                                for lb in names["load_balancer"]},
         "subnet_ids": {s: f"subnet-{s}" for s in names["subnet"]},
         "security_group_ids": {g: f"sg-{g}" for g in names["security_group"]},
         "subnet_names": {s: f"acme-{s}" for s in names["subnet"]},
@@ -214,3 +217,108 @@ def test_outputs_from_before_the_apply_are_refused(tmp_path):
 def test_a_cloud_with_no_mover_is_refused(tmp_path):
     with pytest.raises(HandoffError, match="no server mover"):
         build_handoff(_project(tmp_path, "digitalocean"), tmp_path / "x.json")
+
+
+# --- After cutover: load balancers and data disks (KI-133, KI-135, ADR 0118) ---------------------
+
+
+def _with_data_disk(project, vm="prod-db-01", sizes=(100,)):
+    graph = json.loads((project / "graph.json").read_text())
+    for n in graph["nodes"]:
+        if n["name"] == vm:
+            n["attributes"]["extra_volumes_gib"] = list(sizes)
+    (project / "graph.json").write_text(json.dumps(graph))
+    return project
+
+
+def test_the_mover_copies_data_disks_so_the_planned_ones_are_left_out(tmp_path):
+    for target, kinds in {"aws": ("aws_ebs_volume", "aws_volume_attachment"),
+                          "gcp": ("google_compute_disk", "google_compute_attached_disk"),
+                          "azure": ("azurerm_managed_disk", "azurerm_virtual_machine_data_disk_attachment")}.items():
+        (tmp_path / target).mkdir()
+        args = exclude_args(_with_data_disk(_project(tmp_path / target, target), sizes=(100, 20)))
+        for kind in kinds:
+            assert f"-exclude={kind}.prod_db_01_data_1" in args and f"-exclude={kind}.prod_db_01_data_2" in args
+        assert not any("prod_web_01_data" in a for a in args)
+
+
+def test_azure_puts_only_cutover_servers_behind_their_load_balancer(tmp_path):
+    project = _project(tmp_path, "azure")
+    files = build_handoff(project, _outputs(tmp_path, project))
+    bodies = {k.split("/")[1]: json.loads(v) for k, v in files.items() if k.startswith("azure-replicate/")}
+    assert bodies["prod-web-01.json"]["__lb_pool_id"].endswith("/backendAddressPools/backendPool")
+    assert "__lb_pool_id" not in bodies["prod-db-01.json"]
+    assert 'output "lb_backend_pool_ids"' in (project / "outputs.tf").read_text()
+
+    paths = {p.name: p for p in write_handoff(project, _outputs(tmp_path, project))}
+    log = tmp_path / "az.log"
+    az = tmp_path / "az"
+    az.write_text(f"""#!/usr/bin/env bash
+echo "$*" >> {log}
+case "$*" in
+  'vm show '*) echo "/nic/$(basename "$4")-nic" ;;
+  'network nic show '*) echo "/nic/$(basename "$5")/ipConfigurations/ipconfig1" ;;
+esac
+""")
+    az.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(paths["azure-replicate.sh"]), "acme-rg", "vault", "credential", "--attach-nsg"],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text().splitlines()
+    pooled = [c for c in calls if c.startswith("network nic ip-config update")]
+    assert len(pooled) == 2 and all("--lb-address-pools /subscriptions/0000/rg/lb/" in c for c in pooled)
+    assert any("/nic/prod-web-01-nic/ipConfigurations" in c for c in pooled)
+    # A test server never takes production traffic; the database has no load balancer.
+    assert not any("-test-nic" in c or "prod-db-01" in c for c in pooled)
+    assert sum(c.startswith("network nic update") for c in calls) == 6
+
+
+def test_google_creates_each_server_under_its_planned_name(tmp_path):
+    project = _project(tmp_path, "gcp")
+    files = build_handoff(project, _outputs(tmp_path, project))
+    compute = "".join(p.read_text() for p in project.glob("compute*.tf"))
+    for k, v in files.items():
+        if k.startswith("migrating-vms/"):
+            assert f'name         = "{json.loads(v)["computeEngineTargetDefaults"]["vmName"]}"' in compute
+    # A migrated server keeps its own boot disk size; the plan must not replace it for that.
+    assert "boot_disk[0].initialize_params[0].size" in compute
+
+
+def _run_adopt(tmp_path, project, show):
+    paths = {p.name: p for p in write_handoff(project, _outputs(tmp_path, project))}
+    log = tmp_path / "tofu.log"
+    tofu = tmp_path / "tofu"
+    tofu.write_text(f"""#!/usr/bin/env bash
+echo "$*" >> {log}
+case "$1" in
+  state) echo 'google_compute_instance.prod_web_02' ;;
+  plan) touch adopt.tfplan ;;
+  show) printf '%s\\n' {json.dumps(show)} ;;
+esac
+""")
+    tofu.chmod(0o755)
+    result = subprocess.run(["bash", str(paths["gcp-adopt-migrated.sh"])], cwd=project,
+                            env={**os.environ, "TF": str(tofu)}, capture_output=True, text=True, timeout=20)
+    return result, log.read_text().splitlines()
+
+
+def test_google_adopts_migrated_servers_so_the_load_balancer_is_built(tmp_path):
+    project = _with_data_disk(_project(tmp_path, "gcp"))
+    result, calls = _run_adopt(tmp_path, project, "  # google_compute_target_pool.web_lb will be created")
+    assert result.returncode == 0, result.stderr
+    assert "import google_compute_instance.prod_web_01 projects/p/zones/" in "\n".join(calls)
+    assert "instances/prod-web-01" in "\n".join(calls)
+    # Already adopted: not imported twice.
+    assert not any(c.startswith("import google_compute_instance.prod_web_02") for c in calls)
+    plan = next(c for c in calls if c.startswith("plan "))
+    assert "-out=adopt.tfplan" in plan and "-exclude=google_compute_disk.prod_db_01_data_1" in plan
+    assert not any(c.startswith("apply") for c in calls) and (project / "adopt.tfplan").exists()
+
+
+def test_google_adoption_stops_if_a_server_would_be_replaced(tmp_path):
+    project = _project(tmp_path, "gcp")
+    result, calls = _run_adopt(tmp_path, project, "  # google_compute_instance.prod_web_01 must be replaced")
+    assert result.returncode == 1 and "Nothing was applied" in result.stderr
+    assert not (project / "adopt.tfplan").exists() and not any(c.startswith("apply") for c in calls)

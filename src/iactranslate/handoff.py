@@ -27,7 +27,10 @@ The flow:
    - Google: `handoff/migrating-vms/<vm>.json`, a `computeEngineTargetDefaults`
      body per server for the VM Migration API, with the planned network tag, service
      account and project (ADR 0115), and `handoff/gcp-grant-migrate-agent.sh`, which lets
-     the migration service agent attach those service accounts (ADR 0117).
+     the migration service agent attach those service accounts (ADR 0117). After cutover,
+     `handoff/gcp-adopt-migrated.sh` adopts the servers so their load balancer is built (ADR 0118).
+
+The planned data disks are left out too: each mover copies the servers' own (ADR 0118).
 
 Inputs are the project's `graph.json` and `waves.json`, which carry each
 machine's size, subnet, security group and wave.
@@ -38,9 +41,12 @@ import csv
 import io
 import json
 import re
+import shlex
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Dict, List
 
+from .generator.renderer import machine_slugs
 from .landing_zone import gcp_labels
 
 SUPPORTED = ("aws", "azure", "gcp")
@@ -59,17 +65,25 @@ def _load(project: Path) -> dict:
     nodes = {n["id"]: n for n in graph["nodes"]}
     edge = {(e["source"], e["kind"]): e["target"] for e in graph["edges"]}
     wave_of = {vm: w["name"] for w in waves.get("waves", []) for vm in w.get("workloads", [])}
+    # Which load balancer fronts each machine (by the load balancer's planned name).
+    lb_of = {e["target"]: nodes[e["source"]]["name"] for e in graph["edges"]
+             if e["kind"] == "fronts" and e["source"] in nodes}
+    instances = [n for n in graph["nodes"] if n["kind"] == "instance"]
+    # The name the generated Terraform gives each machine, so a mover can create it under that
+    # name and the server can later be adopted into the same address (KI-135).
+    slugs = machine_slugs([SimpleNamespace(vm_name=n["name"], resource_name=n["id"].split(":", 1)[1])
+                           for n in instances])
     machines = []
-    for n in graph["nodes"]:
-        if n["kind"] != "instance":
-            continue
+    for n in instances:
         a = n["attributes"]
+        label = n["id"].split(":", 1)[1]
         subnet = nodes.get(edge.get((n["id"], "placed_in")), {}).get("name")
         sg = nodes.get(edge.get((n["id"], "secured_by")), {}).get("name")
         machines.append({
-            "name": n["name"], "label": n["id"].split(":", 1)[1], "size": a["instance_type"],
+            "name": n["name"], "label": label, "slug": slugs[label], "size": a["instance_type"],
             "windows": a["image_key"].startswith("windows"), "subnet": subnet, "security_group": sg,
             "wave": wave_of.get(n["name"], "wave-1"), "tier": a.get("tier"),
+            "volumes": len(a.get("extra_volumes_gib") or []), "lb": lb_of.get(n["id"]),
         })
     return {"target": graph["target"], "region": graph["region"], "project": graph["project"], "machines": machines}
 
@@ -123,9 +137,11 @@ _AZURE_REPLICATE = r'''#!/usr/bin/env bash
 # Usage: azure-replicate.sh <migrate-resource-group> <vault-name> <credential-name> [--dry-run | --attach-nsg]
 #   credential-name: the friendly name of the server credential added on the appliance.
 #   --attach-nsg: after a test migration or cutover, put each migrated server's network interface in
-#   its planned security group. Site Recovery makes its own interfaces with none (ADR 0114).
+#   its planned security group. Site Recovery makes its own interfaces with none (ADR 0114). After
+#   cutover it also puts a load-balanced server in its planned backend pool (KI-133); test servers
+#   (<name>-test) stay out of the pool, so they never take production traffic.
 set -euo pipefail
-[ $# -ge 3 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -ge 3 ] || { sed -n '2,16p' "$0"; exit 2; }
 RG="$1"; VAULT="$2"; CRED="$3"; DRY="${4:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 field() { sed -n "s/.*\"$1\": \"\\(.*\\)\".*/\\1/p" "$2"; }
@@ -133,12 +149,18 @@ field() { sed -n "s/.*\"$1\": \"\\(.*\\)\".*/\\1/p" "$2"; }
 if [ "$DRY" = --attach-nsg ]; then
   for body in "$HERE"/azure-replicate/*.json; do
     name="$(basename "$body" .json)"; nsg="$(field __nsg_id "$body")"; rgid="$(field targetResourceGroupId "$body")"
+    pool="$(field __lb_pool_id "$body")"
     for vm in "$name" "$name-test"; do
       nics="$(az vm show --ids "$rgid/providers/Microsoft.Compute/virtualMachines/$vm" \
         --query "networkProfile.networkInterfaces[].id" -o tsv 2>/dev/null || true)"
       for nic in $nics; do
         az network nic update --ids "$nic" --network-security-group "$nsg" --only-show-errors -o none
         echo "$vm: $(basename "$nic") is in $(basename "$nsg")"
+        if [ -n "$pool" ] && [ "$vm" = "$name" ]; then
+          cfg="$(az network nic show --ids "$nic" --query "ipConfigurations[0].id" -o tsv)"
+          az network nic ip-config update --ids "$cfg" --lb-address-pools "$pool" --only-show-errors -o none
+          echo "$vm: $(basename "$nic") is in load balancer pool $(echo "$pool" | cut -d/ -f9)/$(basename "$pool")"
+        fi
       done
     done
   done
@@ -203,7 +225,8 @@ for body in "$HERE"/azure-replicate/*.json; do
   need "discovered server '$display' (add it on the appliance and wait for Validated)" "$MACHINE"
   out="$(mktemp)"
   sed -e "s|__POLICY__|$POLICY|" -e "s|__MACHINE__|$MACHINE|" -e "s|__PROCESS_SERVER__|$PROCESS_SERVER|" \
-      -e "s|__RUN_AS__|$RUN_AS|" -e "s|__CACHE__|$CACHE|" -e '/"__display_name"/d' -e '/"__nsg_id"/d' "$body" > "$out"
+      -e "s|__RUN_AS__|$RUN_AS|" -e "s|__CACHE__|$CACHE|" \
+      -e '/"__display_name"/d' -e '/"__nsg_id"/d' -e '/"__lb_pool_id"/d' "$body" > "$out"
   if [ "$DRY" = --dry-run ]; then echo "== $display"; cat "$out"; rm -f "$out"; continue; fi
   az rest --method put --headers Content-Type=application/json --body "@$out" \
     --url "https://management.azure.com$CONTAINER_PATH/replicationProtectedItems/$name?api-version=$API"
@@ -219,7 +242,12 @@ def _azure_agent(p: dict, rg_id: str, vnet: str, out: Dict[str, object]) -> Dict
     for m in p["machines"]:
         name = m["label"].replace("_", "-")[:64]
         body = {"__display_name": m["name"],
-                "__nsg_id": _need(out, "security_group_ids", m["security_group"]), "properties": {
+                "__nsg_id": _need(out, "security_group_ids", m["security_group"])}
+        if m["lb"]:
+            # Site Recovery's interface isn't the planned one, so the planned pool link never applies
+            # to it; --attach-nsg adds it after cutover (KI-133).
+            body["__lb_pool_id"] = _need(out, "lb_backend_pool_ids", m["lb"])
+        body["properties"] = {
             "policyId": "__POLICY__",
             "providerSpecificDetails": {
                 "instanceType": "InMageRcm",
@@ -234,7 +262,7 @@ def _azure_agent(p: dict, rg_id: str, vnet: str, out: Dict[str, object]) -> Dict
                 "licenseType": "NoLicenseType",
                 "linuxLicenseType": "NoLicenseType",
                 "disksDefault": {"diskType": "StandardSSD_LRS", "logStorageAccountId": "__CACHE__"},
-            }}}
+            }}
         files[f"azure-replicate/{name}.json"] = json.dumps(body, indent=1) + "\n"
     return files
 
@@ -285,7 +313,8 @@ def _gcp(p: dict, out: Dict[str, object]) -> Dict[str, str]:
     files = {}
     for m in p["machines"]:
         defaults = {
-            "vmName": m["label"].replace("_", "-")[:63],
+            # Terraform's own name for it, so it can be adopted after cutover (KI-135).
+            "vmName": m["slug"],
             "targetProject": f"projects/{project_id}/locations/global/targetProjects/{project_id}",
             "zone": f"{p['region']}-a",
             "machineType": m["size"],
@@ -304,7 +333,44 @@ def _gcp(p: dict, out: Dict[str, object]) -> Dict[str, str]:
                    if isinstance(accounts, dict) and accounts.get(m["tier"])})
     if used:
         files["gcp-grant-migrate-agent.sh"] = _gcp_grant(project_id, used)
+    files["gcp-adopt-migrated.sh"] = _gcp_adopt(p, project_id, _for_each(p["dir"]))
     return files
+
+
+def _gcp_adopt(p: dict, project_id: str, for_each: bool) -> str:
+    """After cutover: import the migrated servers into OpenTofu state, then plan the rest of the project
+    around them, so the load balancers `-exclude` skipped are built (KI-135). Stops before applying if
+    the plan would replace or destroy anything."""
+    zone = f"{p['region']}-a"
+    lines = [
+        "#!/usr/bin/env bash",
+        "# Generated by IaCTranslate: after cutover, bring the migrated servers under OpenTofu so the parts",
+        "# of the plan that depend on them, such as load balancers (KI-135), are built around them.",
+        "# Run from the project directory, with the same state as the network apply. It imports each",
+        "# server, then saves a plan; it applies nothing, and refuses a plan that replaces or destroys.",
+        "# The planned data disks stay out: the mover copied the servers' own (ADR 0118).",
+        "set -euo pipefail",
+        'TF="${TF:-tofu}"',
+        f"PROJECT={project_id}",
+        f"ZONE={zone}",
+        'adopt() {',
+        '  if "$TF" state list | grep -qxF "$1"; then echo "$1 is already in the state"',
+        '  else "$TF" import "$1" "projects/$PROJECT/zones/$ZONE/instances/$2"; fi',
+        '}',
+    ]
+    for m in p["machines"]:
+        lines.append(f"adopt '{_addr('google_compute_instance', m['label'], for_each)}' {m['slug']}")
+    disks = [a for m in p["machines"] for a in _disk_excludes("gcp", m, for_each)]
+    lines += [
+        f'"$TF" plan -input=false -out=adopt.tfplan {" ".join(shlex.quote(a) for a in disks)}'.rstrip(),
+        'if "$TF" show -no-color adopt.tfplan | grep -E "must be replaced|will be destroyed"; then',
+        '  rm -f adopt.tfplan',
+        '  echo "Stopped: the plan above would replace or destroy a migrated server. Nothing was applied." >&2',
+        '  exit 1',
+        'fi',
+        'echo "No server is replaced or destroyed. Check the plan above, then run: $TF apply adopt.tfplan"',
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def _gcp_grant(project_id: str, accounts: List[str]) -> str:
@@ -330,11 +396,30 @@ def _gcp_grant(project_id: str, accounts: List[str]) -> str:
 _WRITERS = {"aws": _aws, "azure": _azure, "gcp": _gcp}
 
 
-def exclude_args(project: Path) -> List[str]:
-    """OpenTofu `-exclude` arguments that leave every machine to the mover."""
-    p = _load(project)
+def _for_each(project: Path) -> bool:
     compute = (project / "compute.tf").read_text() if (project / "compute.tf").exists() else ""
-    for_each = 'for_each = local.vms' in compute
+    return 'for_each = local.vms' in compute
+
+
+def _addr(kind: str, key: str, for_each: bool, many: str = "vm") -> str:
+    return f'{kind}.{many}["{key}"]' if for_each else f"{kind}.{key}"
+
+
+_DISKS = {"aws": ("aws_ebs_volume", "aws_volume_attachment"),
+          "azure": ("azurerm_managed_disk", "azurerm_virtual_machine_data_disk_attachment"),
+          "gcp": ("google_compute_disk", "google_compute_attached_disk")}
+
+
+def _disk_excludes(target: str, m: dict, for_each: bool) -> List[str]:
+    """The mover copies each server's data disks; the planned empty ones would sit beside them (ADR 0118)."""
+    keys = [f"{m['label']}_data_{i + 1}" for i in range(m["volumes"])]
+    return [f"-exclude={_addr(kind, key, for_each, 'data')}" for key in keys for kind in _DISKS.get(target, ())]
+
+
+def exclude_args(project: Path) -> List[str]:
+    """OpenTofu `-exclude` arguments that leave every machine, and its data disks, to the mover."""
+    p = _load(project)
+    for_each = _for_each(project)
     # Azure Migrate makes each server's network interface itself, so the planned one (and its group link)
     # would be left unused (ADR 0114); `azure-replicate.sh --attach-nsg` puts the new one in the group.
     kinds = {"aws": ["aws_instance"], "gcp": ["google_compute_instance"],
@@ -348,7 +433,8 @@ def exclude_args(project: Path) -> List[str]:
                 continue
             if kind == "azurerm_linux_virtual_machine" and m["windows"]:
                 continue
-            args.append(f'-exclude={kind}.vm["{m["label"]}"]' if for_each else f"-exclude={kind}.{m['label']}")
+            args.append(f"-exclude={_addr(kind, m['label'], for_each)}")
+        args += _disk_excludes(p["target"], m, for_each)
     return args
 
 
@@ -359,6 +445,7 @@ def build_handoff(project: Path, outputs: Path) -> Dict[str, str]:
         raise HandoffError(f"no server mover hand-off for {p['target']} (only {', '.join(SUPPORTED)})")
     if not p["machines"]:
         raise HandoffError("the project has no machines")
+    p["dir"] = project
     files = _WRITERS[p["target"]](p, _outputs(outputs))
     files["exclude.args"] = "\n".join(exclude_args(project)) + "\n"
     return files
