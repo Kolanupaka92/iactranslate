@@ -87,6 +87,9 @@ Afterwards:
 - Windows activated. Its serial log had no "logEntries.create denied", so KI-140 is fixed on a
   real server.
 - A plan afterwards showed no changes. `--list` showed every phase done.
+- `handoff/playbook.sh --yes cleanup-trial` then destroyed all 23 resources in the state, the
+  adopted servers and load balancer included, in 2 minutes. Nothing was left in the Google project
+  but its default network.
 
 One fix came out of the run, before any phase started. OpenTofu's Google provider found no
 credentials without a second, application-default sign-in. The playbook now passes it a fresh
@@ -95,7 +98,7 @@ hour doesn't fail.
 
 ## Consequences
 
-- The Google playbook is proven for an AWS source, cleanup-trial aside.
+- The Google playbook is proven for an AWS source, cleanup-trial included.
 - These calls are written from the APIs' documentation and have never been made:
   - Azure: `testFailover`, `testFailoverCleanup`, `unplannedFailover`, `failoverCommit` and
     `remove`.
