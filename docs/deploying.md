@@ -21,7 +21,7 @@ in [Known issues](known-issues.md) by the error text.
 | [MOP-AWS-MGN](#mop-aws-mgn--move-servers-with-aws-application-migration-service) | AWS | Application Migration Service, from `iactranslate handoff` | Up to the test launch, 30 Nov 2026 (ADR 0113) |
 | [MOP-GCP-TF](#mop-gcp-tf--google-cloud-with-terraform) | Google Cloud | Terraform / OpenTofu | Yes, 24 and 26 Nov 2026 (ADR 0084, 0092) |
 | [MOP-GCP-PULUMI](#mop-gcp-pulumi--google-cloud-with-pulumi) | Google Cloud | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0097, 0098) |
-| [MOP-GCP-M2VM](#mop-gcp-m2vm--move-servers-with-google-migrate-to-virtual-machines) | Google Cloud | Migrate to Virtual Machines, from `iactranslate handoff` | Up to a test clone, 3 Dec 2026 (ADR 0117) |
+| [MOP-GCP-M2VM](#mop-gcp-m2vm--move-servers-with-google-migrate-to-virtual-machines) | Google Cloud | Migrate to Virtual Machines, from `iactranslate handoff` | Yes, to cutover, 4 Dec 2026 (ADR 0117, 0119) |
 | [MOP-AZ-TF](#mop-az-tf--azure-with-terraform) | Azure | Terraform / OpenTofu | Yes, 27 and 29 Nov 2026 (ADR 0099, 0100, 0106) |
 | [MOP-AZ-BICEP](#mop-az-bicep--azure-with-bicep) | Azure | Bicep | Yes, 27 Nov 2026 (ADR 0099, 0100) |
 | [MOP-AZ-PULUMI](#mop-az-pulumi--azure-with-pulumi) | Azure | Pulumi (Python) | Yes, 27 Nov 2026 (ADR 0099, 0100) |
@@ -245,7 +245,7 @@ iactranslate builds the landing zone; MGN copies the servers into it (ADR 0111).
 
 ## MOP-GCP-M2VM — move servers with Google Migrate to Virtual Machines
 
-**Run for real:** yes, up to a test clone, 3 Dec 2026 (ADR 0117). One Ubuntu 24.04 server on AWS EC2 was replicated and test-cloned into the planned subnet, at the planned size, with the planned network tag, service account and labels; it booted. Windows sources, data disks, cutover and load balancers are not proven.
+**Run for real:** yes, up to a test clone, 3 Dec 2026 (ADR 0117), and through cutover, 4 Dec 2026 (ADR 0119): two Ubuntu 24.04 web servers (one with a data disk) and a Windows Server 2022 server on AWS EC2 were cut over into the planned network, then `gcp-adopt-migrated.sh` built the load balancer around the web servers without replacing them. Traffic between tiers through the planned rules is not proven.
 
 For VMs in AWS, Azure and VMware. Sign in as MOP-GCP-TF step 1. The calls below use `T=$(gcloud auth print-access-token)` and `S=https://vmmigration.googleapis.com/v1/projects/<project>/locations/<region>/sources/<source>`. In zsh write `${S}:fetchInventory`, with braces: in `$S:fetch…` zsh reads the colon as a modifier and curl gets a broken URL.
 
@@ -258,8 +258,9 @@ For VMs in AWS, Azure and VMware. Sign in as MOP-GCP-TF step 1. The calls below 
 7. **Create each migrating VM** from its body plus `"sourceVmId": "<vmId>"`: `POST ${S}/migratingVms?migratingVmId=<name>`. Read it back: the target defaults are stored as written.
 8. **Replicate:** `POST ${S}/migratingVms/<name>:startMigration`. Watch `state` and `currentSyncInfo` until `lastSync` has a time and `error` is empty (14 minutes for 2 GB used; most of it post-processing at 99%).
 9. **Test clone:** `POST ${S}/migratingVms/<name>/cloneJobs?cloneJobId=test-1`, wait for `SUCCEEDED`. Check: `gcloud compute instances describe` shows the planned zone, type, subnet, tag, service account and labels, no external address; the serial log shows a login prompt and `GCE Agent Started`.
-10. **Cut over** per Google's runbook (`cutoverJobs`), after deleting the test clone. Then, from the project directory with the network's state, run `handoff/gcp-adopt-migrated.sh` ([KI-135](known-issues.md#ki-135)). It imports each server and saves `adopt.tfplan`, and stops if anything would be replaced or destroyed. Read the plan: the load balancer is created; the servers get only in-place changes, some of which stop and start them. In the cutover window, `tofu apply adopt.tfplan`. Not run for real (ADR 0118).
-11. **For a trial, clean up:** delete the clone instance, the migrating VMs, the source; `tofu destroy $(cat handoff/exclude.args)`; on AWS the snapshots tagged `m2vm-resource`, the servers, the access key and the IAM user.
+10. **Cut over** per Google's runbook (`cutoverJobs`), after deleting the test clone: `POST ${S}/migratingVms/<name>/cutoverJobs?cutoverJobId=cutover-1`. It stops the source, syncs once more and creates the server; about 20 minutes for three servers in parallel. Then, from the project directory with the network's state, run `handoff/gcp-adopt-migrated.sh` ([KI-135](known-issues.md#ki-135)). It imports each server and saves `adopt.tfplan`, and stops if anything would be replaced or destroyed. Read the plan: the load balancer is created; the servers get only in-place changes, some of which stop and start them. In the cutover window, `tofu apply adopt.tfplan`. Run for real (ADR 0119): the plan creates the target pool and forwarding rules, and changes each server in place (labels, and the access scope, which stops and starts it, about 1.5 minutes). A plan afterwards shows no changes. The health check marks the servers healthy about a minute later; then the address answers from each web server.
+11. **Let the servers write their logs** ([KI-140](known-issues.md#ki-140)): grant each tier's service account `roles/logging.logWriter` and `roles/monitoring.metricWriter`.
+12. **For a trial, clean up:** delete the clone instance, the migrating VMs, the source; `tofu destroy $(cat handoff/exclude.args)`; on AWS the snapshots tagged `m2vm-resource`, the servers, the access key and the IAM user.
 
 ---
 

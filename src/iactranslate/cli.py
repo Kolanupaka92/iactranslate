@@ -574,7 +574,7 @@ def _cmd_handoff(args: argparse.Namespace) -> int:
             path = project / "handoff" / "exclude.args"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("\n".join(excl) + "\n")
-            print(f"Wrote {path}: {len(excl)} machines left to the mover.")
+            print(f"Wrote {path}: {len(excl)} resources left to the mover (machines and their disks).")
             print(f"Apply the network first:  tofu apply $(cat {path})")
             print("Then:  terraform output -json > outputs.json && "
                   f"iactranslate handoff {project} --outputs outputs.json")

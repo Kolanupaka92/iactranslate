@@ -115,6 +115,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-137](#ki-137) | Google Migrate to VMs: "Unsupported operating system: amazonlinux2023" | Workaround |
 | [KI-138](#ki-138) | Google Migrate to VMs: the clone "does not have access to service account" | Fixed |
 | [KI-139](#ki-139) | Server movers: empty planned data disks created beside the copied ones | Fixed |
+| [KI-140](#ki-140) | Google: servers can't write their logs (service accounts have no logging role) | Open |
 
 ---
 
@@ -356,7 +357,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 
 - **Symptom:** `tofu apply $(cat handoff/exclude.args)` creates no instance group, backend service or forwarding rule for a load-balanced tier: OpenTofu skips everything that depends on an excluded machine. Seen in a plan of the CMDB sample (17 resources, no load balancer).
 - **Fix:** after cutover, `handoff/gcp-adopt-migrated.sh` imports each migrated server into the project's own address and saves a plan that builds the load balancer around them. It applies nothing, and stops if the plan would replace or destroy anything. For the import to match, each server is now created under the project's name for it, and a boot disk size different from the plan's no longer replaces the server. Regenerate the hand-off.
-- **Status:** Fixed (ADR 0118), not run for real. Found 3 Dec 2026.
+- **Status:** Fixed (ADR 0118). Run for real 4 Dec 2026 (ADR 0119): two web servers moved from AWS by Migrate to VMs were imported, and the plan created the target pool and both forwarding rules around them, replacing nothing; the page answered from both servers through the load balancer. Found 3 Dec 2026.
 
 ### KI-137
 **Google Migrate to VMs: "Unsupported operating system: amazonlinux2023".**
@@ -373,6 +374,14 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Cause:** the body sets the tier's own service account (ADR 0115), and the clone runs as Migrate to VMs' service agent, which needs `roles/iam.serviceAccountUser` on that account to attach it.
 - **Fix:** the hand-off now also writes `handoff/gcp-grant-migrate-agent.sh`, which grants the agent that role on each planned service account the bodies use, and nothing else. Run it once before the first clone (MOP-GCP-M2VM).
 - **Status:** Fixed (ADR 0117). Found 3 Dec 2026 on a real run.
+
+### KI-140
+**Google: migrated or planned servers can't write their logs: "Permission 'logging.logEntries.create' denied".**
+
+- **Symptom:** the serial log of a server repeats `Cloud Logging Client Error: rpc error: code = PermissionDenied desc = Permission 'logging.logEntries.create' denied`, from Google's guest agent. Nothing from the server reaches Cloud Logging.
+- **Cause:** each tier's service account is created with no roles, by design (identity.tf), so it lacks `roles/logging.logWriter` and `roles/monitoring.metricWriter`, which Google recommends for every VM's account. This applies to all generated Google servers, not only migrated ones.
+- **What to do:** grant those two roles on the project to each tier's account, for example `gcloud projects add-iam-policy-binding <project> --member serviceAccount:<tier>@<project>.iam.gserviceaccount.com --role roles/logging.logWriter`, and the same for `roles/monitoring.metricWriter`.
+- **Status:** Open. Found 4 Dec 2026 on a real run (ADR 0119).
 
 ## Azure
 
@@ -856,7 +865,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** after the network apply with `handoff/exclude.args`, Google and Azure have an empty data disk for each one in the plan, unattached and billed. The mover then copies the servers' own disks.
 - **Cause:** a planned data disk doesn't refer to its machine, so leaving the machine out didn't leave the disk out. On AWS the volume takes the machine's availability zone, so it was skipped with it.
 - **Fix:** `exclude.args` also leaves out each machine's data disks and their attachments, on every cloud. Delete any already created (`<server>-data-<n>` on Google, `<server>-data-<n>` managed disks on Azure).
-- **Status:** Fixed (ADR 0118). Found 4 Dec 2026 reading the hand-off code.
+- **Status:** Fixed (ADR 0118). Run for real on Google 4 Dec 2026 (ADR 0119): the network apply created no data disk; Migrate to VMs copied the server's own (2 GB on AWS, created as 4 GB on Google) and its file and mount survived. Found 4 Dec 2026 reading the hand-off code.
 
 ## The hosted service
 
