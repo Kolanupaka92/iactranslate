@@ -43,6 +43,7 @@ def _outputs(tmp_path, project):
         "resource_group_id": "/subscriptions/0000/resourceGroups/acme-rg",
         "vnet_id": "/subscriptions/0000/resourceGroups/acme-rg/providers/Microsoft.Network/virtualNetworks/acme",
         "network_id": "projects/p/global/networks/acme",
+        "vpc_id": "vpc-acme",
         "service_account_emails": {t: f"acme-{t}@p.iam.gserviceaccount.com"
                                    for t in ("web", "app", "database", "cache", "other")},
     }

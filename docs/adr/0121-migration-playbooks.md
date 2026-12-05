@@ -125,6 +125,8 @@ Three things broke, and are fixed, each with a fake-tools test that fails on the
 
 Cleanup found KI-141: `cleanup-trial` before `finalize` leaves MGN's pieces behind. They were
 removed by hand, then `cleanup-trial` destroyed the network (21 resources).
+`cleanup-trial` now removes them itself, first, for this project only (KI-141). That is checked
+against fake tools, not yet on a real account.
 
 ## Consequences
 

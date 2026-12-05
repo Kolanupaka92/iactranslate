@@ -252,7 +252,7 @@ iactranslate builds the landing zone; MGN copies the servers into it (ADR 0111).
    - Wait for `lifeCycle.state` = `READY_FOR_TEST`. The steps are in `dataReplicationInfo.dataReplicationInitiation.steps`.
    - `aws mgn start-test --source-server-ids <s-…>`. Check the test instance's type, subnet, security group and tags against the plan, and that it boots: status checks 2/2, and the console output.
 6. **Cut over** with `start-cutover`, then `finalize-cutover`, per MGN's own runbook. Adopt the new servers into Terraform with MOP-AWS-ADOPT.
-7. **For a trial, clean up:**
+7. **For a trial, clean up.** The playbook's `cleanup-trial` does all of this ([KI-141](known-issues.md#ki-141)). By hand:
    - Terminate the test instances (`terminate-target-instances`), then `disconnect-from-service` and `delete-source-server`. Disconnecting stops the replication server and deletes the staging disks.
    - Delete the import bucket, the wave and the application, and uninstall the agent from the source.
    - `tofu destroy $(cat handoff/exclude.args)`.

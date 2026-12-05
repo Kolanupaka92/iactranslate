@@ -116,7 +116,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 | [KI-138](#ki-138) | Google Migrate to VMs: the clone "does not have access to service account" | Fixed |
 | [KI-139](#ki-139) | Server movers: empty planned data disks created beside the copied ones | Fixed |
 | [KI-140](#ki-140) | Google: servers can't write their logs (service accounts have no logging role) | Fixed |
-| [KI-141](#ki-141) | AWS playbook: cleanup-trial before finalize leaves MGN's pieces and can't delete the network | Open |
+| [KI-141](#ki-141) | AWS playbook: cleanup-trial before finalize leaves MGN's pieces and can't delete the network | Fixed |
 
 ---
 
@@ -267,7 +267,8 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** a trial stopped after `replicate` (Free plan, KI-123). `cleanup-trial` only runs `tofu destroy` on the network. MGN's replication server and its security group are still in the planned public subnet, so the destroy can't finish.
 - **Cause:** `finalize` deletes the agent-install role and the import bucket, but nothing deletes MGN's own pieces: source servers, replication server, staging disks, its security group, snapshots, launch templates, wave, application, replication template and service roles.
 - **Workaround:** by hand, in this order: `disconnect-from-service` and `delete-source-server` for each server; delete the application and the wave. Terminate the replication server, delete its staging disks (they don't go with it), its security group and snapshots. Delete the replication template, MGN's launch templates, the bucket, the six `AWSApplicationMigration*` roles and `iactranslate-mgn-agent-install`. Then `cleanup-trial`. Done this way 4 Dec 2026; both clouds listed empty afterwards.
-- **Status:** Open. Found 4 Dec 2026 on a real run (ADR 0121).
+- **Fix:** `cleanup-trial` now removes all of that first, only for this project: its servers by inventory name, the application and wave by the names in `handoff/mgn-import.csv`, the template staging in its subnets, and MGN's servers, disks, snapshots and group in its VPC. MGN's service roles go only if the playbook made them. `finalize` and `cleanup-trial` share the role and bucket clean-up, and both can run twice.
+- **Status:** Fixed. Checked against fake tools; not yet run on a real account. Found 4 Dec 2026 on a real run (ADR 0121).
 ### KI-031
 **Pulumi AWS load balancer or target group name refused.**
 

@@ -143,11 +143,21 @@ case "$s" in
   *"sts get-caller-identity"*) echo arn:aws:iam::111122223333:user/me ;;
   *"freetier"*) echo PAID ;;
   *"mgn initialize-service"*) ;;
+  *"mgn list-waves --filters"*) "$PY" -c 'import csv,json; print(json.dumps({"items": [{"waveID": "wave-1",
+      "name": next(csv.DictReader(open("handoff/mgn-import.csv")))["mgn:wave:name"]}]}))' ;;
+  *"mgn list-applications"*) "$PY" -c 'import csv,json; print(json.dumps({"items": [{"applicationID": "app-1",
+      "name": next(csv.DictReader(open("handoff/mgn-import.csv")))["mgn:app:name"]}]}))' ;;
   *"mgn list-waves"*|*"describe-replication-configuration-templates"*)
     [ -f "$LOG/template" ] || { echo "UninitializedAccountException" >&2; exit 254; }
-    echo '{"items":[{}]}' ;;
+    "$PY" -c 'import json,sys; print(json.dumps({"items": [{"replicationConfigurationTemplateID": "rct-1",
+      "stagingAreaSubnetId": sorted(json.load(open(sys.argv[1]))["subnet_ids"]["value"].values())[0]}]}))' "$OUTPUTS" ;;
   *"create-replication-configuration-template"*) touch "$LOG/template" ;;
-  *"iam get-role"*|*"head-bucket"*) exit 254 ;;
+  *"iam create-role"*) n="${s#*--role-name }"; touch "$LOG/role-${n%% *}" ;;
+  *"iam get-role"*) n="${s#*--role-name }"; [ -f "$LOG/role-${n%% *}" ] || exit 254 ;;
+  *"list-attached-role-policies"*) echo arn:aws:iam::aws:policy/X ;;
+  *"list-instance-profiles-for-role"*) ;;
+  *"s3api create-bucket"*) touch "$LOG/bucket" ;;
+  *"head-bucket"*) [ -f "$LOG/bucket" ] || exit 254 ;;
   *"iam get-instance-profile"*"length("*) echo 0 ;;
   *"iam get-instance-profile"*) exit 254 ;;
   *"start-import"*"--query importTask.importID"*) echo import-1 ;;
@@ -156,6 +166,12 @@ case "$s" in
   *"list-imports"*) echo None ;;
   *"describe-source-servers"*) "$PY" -c 'import json,sys; print(json.dumps({"items": [
       {"sourceServerID": "s-" + n, "userProvidedID": n} for n in sys.argv[1:]]}))' $NAMES ;;
+  *"describe-launch-templates"*) echo lt-1 ;;
+  *"describe-instances"*"Name=vpc-id"*) echo i-repl ;;
+  *"describe-instances"*BlockDeviceMappings*) echo "vol-boot vol-stage" ;;
+  *"describe-instances"*) ;;
+  *"describe-snapshots"*vol-stage*) echo snap-1 ;;
+  *"describe-security-groups"*) echo sg-mgn ;;
 esac'''
 TOFU_FAKE = r'''echo "tofu $* key=${AWS_ACCESS_KEY_ID:-none}" >> "$LOG/argv"
 case "$1" in output) cat "$OUTPUTS" ;; show) echo "Plan: 13 to add" ;; esac'''
@@ -186,3 +202,31 @@ def test_aws_playbook_sets_up_mgn_and_imports_with_one_sign_in(tmp_path):
     assert "create-replication-configuration-template" in argv
     # The import is followed by its own ID.
     assert "list-imports --filters {\"importIDs\":[\"import-1\"]}" in argv
+
+
+def test_aws_cleanup_trial_removes_what_mgn_made_before_the_network(tmp_path):
+    # KI-141: a trial stopped before finalize left MGN's servers, disks and group in the network.
+    project = _project(tmp_path, "aws")
+    assert main(["handoff", str(project)]) == 0
+    graph = json.loads((project / "graph.json").read_text())
+    names = [n["name"] for n in graph["nodes"] if n["kind"] == "instance"]
+    env, log = _fake_env(tmp_path, project, names)
+    for name, body in (("aws", AWS_FAKE), ("tofu", TOFU_FAKE)):
+        (tmp_path / "bin" / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
+    book = str(project / "handoff" / "playbook.sh")
+    for phases in (["--source", "manual", "preflight", "network", "mgn-setup", "import"], ["cleanup-trial"]):
+        run = subprocess.run([book, "--yes", *phases], env=env, capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=120)
+        assert run.returncode == 0, run.stdout + run.stderr
+    argv = (log / "argv").read_text()
+    for n in names:
+        assert f"delete-source-server --source-server-id s-{n}" in argv
+    for call in ("delete-application --application-id app-1", "delete-wave --wave-id wave-1",
+                 "delete-replication-configuration-template --replication-configuration-template-id rct-1",
+                 "delete-launch-template --launch-template-id lt-1", "terminate-instances --instance-ids i-repl",
+                 "delete-snapshot --snapshot-id snap-1", "delete-volume --volume-id vol-stage",
+                 "delete-security-group --group-id sg-mgn", "s3 rb s3://"):
+        assert call in argv, call
+    # MGN's service roles go only because this playbook made them.
+    assert argv.count("iam delete-role --role-name AWSApplicationMigration") == 6
+    assert argv.index("delete-security-group") < argv.index("tofu destroy")
