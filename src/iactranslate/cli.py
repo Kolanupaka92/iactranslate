@@ -567,6 +567,7 @@ def _cmd_notify_test(args: argparse.Namespace) -> int:
 def _cmd_handoff(args: argparse.Namespace) -> int:
     """The mover's input files for a generated project (ADR 0111)."""
     from .handoff import HandoffError, exclude_args, write_handoff
+    from .playbook import write_playbook
     project = Path(args.project)
     try:
         if not args.outputs:
@@ -575,8 +576,10 @@ def _cmd_handoff(args: argparse.Namespace) -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("\n".join(excl) + "\n")
             print(f"Wrote {path}: {len(excl)} resources left to the mover (machines and their disks).")
-            print(f"Apply the network first:  tofu apply $(cat {path})")
-            print("Then:  terraform output -json > outputs.json && "
+            book = write_playbook(project)
+            print(f"Wrote {book}: the whole migration, in phases, after one sign-in (ADR 0121).")
+            print(f"Run it:  {book} --help")
+            print(f"Or by hand: tofu apply $(cat {path}), then terraform output -json > outputs.json && "
                   f"iactranslate handoff {project} --outputs outputs.json")
             return 0
         for path in write_handoff(project, Path(args.outputs)):

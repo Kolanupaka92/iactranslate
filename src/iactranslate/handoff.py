@@ -32,6 +32,8 @@ The flow:
 
 The planned data disks are left out too: each mover copies the servers' own (ADR 0118).
 
+`handoff/playbook.sh` (playbook.py, ADR 0121) runs all of this, and the mover's own steps, in phases.
+
 Inputs are the project's `graph.json` and `waves.json`, which carry each
 machine's size, subnet, security group and wave.
 """

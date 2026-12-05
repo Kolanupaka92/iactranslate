@@ -13,6 +13,7 @@ in [Known issues](known-issues.md) by the error text.
 
 | MOP | Cloud | Tool | Run for real |
 |---|---|---|---|
+| [Playbooks](#migration-playbooks--the-whole-move-after-one-sign-in) | AWS, Azure, Google | `handoff/playbook.sh`: a server mover end to end | No; Google tested with fake tools (ADR 0121) |
 | [MOP-AWS-TF](#mop-aws-tf--aws-with-terraform) | AWS | Terraform / OpenTofu | Yes, 26 Nov 2026 (ADR 0095) |
 | [MOP-AWS-CFN](#mop-aws-cfn--aws-with-cloudformation) | AWS | CloudFormation | Yes, 27 Nov 2026 (ADR 0096) |
 | [MOP-AWS-CDK](#mop-aws-cdk--aws-with-cdk) | AWS | CDK (Python) | Yes, 27 Nov 2026 (ADR 0096) |
@@ -36,6 +37,54 @@ Before any of them, the inventory itself: [MOP-RVTOOLS](#mop-rvtools--check-an-r
 run for real on four real exports, 28 Nov 2026 (ADR 0102). Azure Migrate, Google Migration Center,
 AWS Application Discovery and Azure VM reports were run on six public files, 29 Nov 2026 (ADR 0108):
 `assess` each first and check the vCPU, memory and storage totals against the source.
+
+## Migration playbooks — the whole move after one sign-in
+
+`iactranslate handoff <project>` writes `handoff/playbook.sh` for AWS, Azure and Google projects
+(ADR 0121). It runs the server-mover runbook below for its cloud (MOP-AWS-MGN, MOP-AZ-MIGRATE or
+MOP-GCP-M2VM) in phases. It asks before applying, cutting over or deleting, and it picks up where it
+stopped when run again.
+
+1. Sign in to each cloud involved, with its own CLI:
+   - **Google:** `gcloud auth login`, and `aws login` for an AWS source.
+   - **Azure:** `az login`.
+   - **AWS:** `aws login`.
+2. Set the project in `terraform.tfvars`, as for any apply.
+3. Read the phases and settings: `handoff/playbook.sh --help`.
+4. Run it. For example:
+
+   ```bash
+   handoff/playbook.sh --aws-region us-east-2
+   ```
+
+   That is Google, with the servers in AWS us-east-2.
+
+   ```bash
+   handoff/playbook.sh --migrate-rg mig-rg --vault mig-vault --credential linux-root
+   ```
+
+   That is Azure.
+
+   ```bash
+   handoff/playbook.sh --hosts hosts.txt
+   ```
+
+   That is AWS, with the agent installed over ssh.
+5. `handoff/playbook.sh --list` shows what is done. `handoff/playbook.sh test --redo` runs one
+   phase again.
+6. For a trial only: `handoff/playbook.sh cleanup-trial`.
+
+**Steps that stay manual**, and the playbook waits for them:
+
+- **Azure:** the replication appliance.
+- **Google:** Azure and VMware sources. Add the source in the console, then run with
+  `--source existing --source-id <id>`.
+- **AWS:** Windows sources, and MGN's service roles on a new account (KI-121).
+
+**Run for real:** no. The Google phases up to replication were tested against fake cloud tools
+(ADR 0121).
+
+---
 
 ## MOP-RVTOOLS — check an RVTools export before using it
 

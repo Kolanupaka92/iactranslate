@@ -1,0 +1,162 @@
+# ---- AWS: Application Migration Service (MOP-AWS-MGN, ADR 0111, 0113, 0121) ----------------------
+# Sign in first: `aws login` (or any profile with administrator rights in the target account).
+# Tests and cutovers launch servers, which needs a Paid plan (KI-123).
+PHASES=(preflight network mgn-setup import agents replicate test cutover finalize)
+EXTRA_PHASES=(cleanup-trial)
+SETTINGS='  --profile <name>        AWS profile for the target account (default: your current one)
+  --source ssh|manual     how the agent reaches each source server (default ssh)
+  --hosts <file>          ssh: one line per server: <inventory name> <address> <ssh user>
+  --staging-subnet <id>   where MGN puts its replication servers (default: the first planned public subnet)
+  --skip-test yes         go from replication straight to cutover'
+
+awsc() { local p; p="$(opt profile)"; aws ${p:+--profile "$p"} --region "$REGION" "$@"; }
+ACCOUNT() { awsc sts get-caller-identity --query Account --output text; }
+BUCKET() { printf 'iactranslate-mgn-%s-%s' "$(ACCOUNT)" "$REGION"; }
+INSTALL_ROLE=iactranslate-mgn-agent-install
+ids() {  # MGN's source server IDs, in MACHINES order
+  local m n all; all="$(awsc mgn describe-source-servers --filters '{}' --output json)"
+  for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"
+    py '([s["sourceServerID"] for s in d["items"] if s.get("userProvidedID")==a[0] and not s.get("isArchived")] or [""])[0]' "$n" <<<"$all"
+  done
+}
+states() { awsc mgn describe-source-servers --filters '{}' --output json \
+  | py '" ".join(sorted({s["lifeCycle"]["state"] for s in d["items"] if s.get("userProvidedID") in a and not s.get("isArchived")}))' \
+    $(for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"; printf '%s ' "$n"; done); }
+all_in() { [ "$(states)" = "$1" ]; }
+job_done() {  # job_done <job id>: COMPLETED and every server launched
+  local j; j="$(awsc mgn describe-jobs --filters "{\"jobIDs\":[\"$1\"]}" --output json)"
+  case "$(py 'd["items"][0]["status"]' <<<"$j")" in
+    COMPLETED) [ "$(py 'all(s.get("launchStatus")=="LAUNCHED" for s in d["items"][0].get("participatingServers",[]))' <<<"$j")" = True ] \
+                 || die "job $1 finished but not every server launched: aws mgn describe-job-log-items --job-id $1" ;;
+    *) return 1 ;;
+  esac
+}
+
+phase_preflight() {
+  need aws "AWS"; need python3 "reading API answers"; need "$TF" "the network"
+  awsc sts get-caller-identity --query Arn --output text >/dev/null 2>&1 || die "not signed in to AWS: run aws login"
+  note "account $(ACCOUNT), region $REGION"
+  local plan; plan="$(awsc freetier get-account-plan-state --query accountPlanType --output text 2>/dev/null || true)"
+  [ "$plan" != FREE ] || note "This account is on the Free plan: MGN replicates, but tests and cutover need a Paid plan (KI-123)."
+  if [ "$(opt source ssh)" = ssh ]; then
+    local hosts; hosts="$(must hosts "a file of '<name> <address> <ssh user>' lines, one per server")"
+    local m n; for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"
+      grep -q "^$n " "$hosts" || die "$hosts has no line for $n"; done
+  fi
+}
+
+phase_mgn_setup() {
+  awsc mgn initialize-service >/dev/null 2>&1 || true
+  awsc mgn list-waves >/dev/null 2>&1 \
+    || die "MGN is not initialized here. Create its service roles as MOP-AWS-MGN step 1 (KI-121), then run again."
+  if [ "$(awsc mgn describe-replication-configuration-templates --output json | py 'len(d["items"])')" = 0 ]; then
+    local subnet; subnet="$(opt staging-subnet "$(py '[v for k,v in sorted(d["subnet_ids"]["value"].items()) if "public" in k][0]' < outputs.json)")"
+    awsc mgn create-replication-configuration-template --staging-area-subnet-id "$subnet" \
+      --associate-default-security-group --replication-servers-security-groups-ids '[]' \
+      --replication-server-instance-type t3.small --no-use-dedicated-replication-server \
+      --default-large-staging-disk-type GP3 --ebs-encryption DEFAULT --bandwidth-throttling 0 \
+      --data-plane-routing PUBLIC_IP --create-public-ip --staging-area-tags '{"MigratedBy":"iactranslate"}' >/dev/null
+    note "replication template created, staging in $subnet"
+  fi
+}
+
+phase_import() {
+  local b; b="$(BUCKET)"
+  if ! awsc s3api head-bucket --bucket "$b" >/dev/null 2>&1; then
+    if [ "$REGION" = us-east-1 ]; then awsc s3api create-bucket --bucket "$b" >/dev/null
+    else awsc s3api create-bucket --bucket "$b" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null; fi
+    awsc s3api put-public-access-block --bucket "$b" --public-access-block-configuration \
+      BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+    remember "bucket:$b"
+  fi
+  awsc s3 cp handoff/mgn-import.csv "s3://$b/mgn-import.csv" >/dev/null
+  local id; id="$(awsc mgn start-import --s3-bucket-source "s3Bucket=$b,s3Key=mgn-import.csv,s3BucketOwner=$(ACCOUNT)" \
+    --query import.importID --output text)"
+  imported() { local s; s="$(awsc mgn list-imports --filters "{\"importIDs\":[\"$id\"]}" --query 'items[0].status' --output text)"
+    [ "$s" != FAILED ] || { awsc mgn list-import-errors --import-id "$id" --output table; die "the import failed (KI-120)"; }
+    [ "$s" = SUCCEEDED ]; }
+  wait_until "the MGN import" 15 10 imported
+  local n=0 i; for i in $(ids); do [ -n "$i" ] && n=$((n+1)); done
+  [ "$n" = "${#MACHINES[@]}" ] || die "MGN lists $n of ${#MACHINES[@]} servers after the import"
+}
+
+# The agent's credentials: a role allowed only to install it, assumed for an hour, passed to each server
+# on standard input (KI-122). They exist on the source only while the installer runs.
+install_creds() {
+  if ! awsc iam get-role --role-name "$INSTALL_ROLE" >/dev/null 2>&1; then
+    awsc iam create-role --role-name "$INSTALL_ROLE" --max-session-duration 3600 --assume-role-policy-document \
+      "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::$(ACCOUNT):root\"},\"Action\":\"sts:AssumeRole\"}]}" >/dev/null
+    awsc iam attach-role-policy --role-name "$INSTALL_ROLE" \
+      --policy-arn arn:aws:iam::aws:policy/AWSApplicationMigrationAgentInstallationPolicy
+    remember "role:$INSTALL_ROLE"; sleep 15
+  fi
+  awsc sts assume-role --role-arn "arn:aws:iam::$(ACCOUNT):role/$INSTALL_ROLE" --role-session-name iactranslate-agent \
+    --duration-seconds 3600 --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text | tr '\t' '\n'
+}
+phase_agents() {
+  local how m n os url="https://aws-application-migration-service-$REGION.s3.$REGION.amazonaws.com/latest/linux/aws-replication-installer-init"
+  how="$(opt source ssh)"
+  for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ os <<<"$m"
+    if [ "$how" = manual ] || [ "$os" = windows ]; then
+      note "$n: install the agent by hand with --region $REGION --user-provided-id \"$n\" (MOP-AWS-MGN step 4)."
+      continue
+    fi
+    local host user; read -r _ host user < <(grep "^$n " "$(opt hosts)")
+    note "$n: installing the agent over ssh as $user@$host (about 20 minutes)"
+    { install_creds; } | ssh -o BatchMode=yes "$user@$host" "set -e; read -r K; read -r S; read -r T
+      curl -fsSLo /tmp/aws-replication-installer-init '$url'; chmod +x /tmp/aws-replication-installer-init
+      sudo /tmp/aws-replication-installer-init --region $REGION --aws-access-key-id \"\$K\" --aws-secret-access-key \"\$S\" \
+        --aws-session-token \"\$T\" --user-provided-id '$n' --no-prompt; rm -f /tmp/aws-replication-installer-init"
+  done
+  joined() { local all; all="$(awsc mgn describe-source-servers --filters '{}' --output json)"
+    for m in "${MACHINES[@]}"; do IFS='|' read -r n _ _ <<<"$m"
+      [ "$(py 'any(s.get("userProvidedID")==a[0] and s.get("sourceProperties",{}).get("identificationHints") for s in d["items"])' "$n" <<<"$all")" = True ] || return 1
+    done; }
+  wait_until "every agent to join its imported server" 180 60 joined
+}
+
+phase_replicate() { wait_until "replication (READY_FOR_TEST)" 480 60 all_in READY_FOR_TEST; }
+
+phase_test() {
+  local i
+  if [ -n "$(opt skip-test)" ]; then
+    for i in $(ids); do awsc mgn change-server-life-cycle-state --source-server-id "$i" --life-cycle state=READY_FOR_CUTOVER >/dev/null; done
+    note "skipped (--skip-test)"; return
+  fi
+  local job; job="$(awsc mgn start-test --source-server-ids $(ids) --query job.jobID --output text)"
+  wait_until "the test launch" 90 30 job_done "$job"
+  awsc ec2 describe-instances --filters "Name=tag:AWSApplicationMigrationServiceManaged,Values=mgn.amazonaws.com" \
+    "Name=instance-state-name,Values=running" --query 'Reservations[].Instances[].[Tags[?Key==`Name`]|[0].Value,InstanceType,SubnetId,SecurityGroups[0].GroupId]' --output table
+  note "Test servers are running. Check size, subnet, security group and that they boot."
+  confirm "Mark the test good and terminate the test servers?"
+  for i in $(ids); do awsc mgn change-server-life-cycle-state --source-server-id "$i" --life-cycle state=READY_FOR_CUTOVER >/dev/null; done
+  awsc mgn terminate-target-instances --source-server-ids $(ids) >/dev/null
+}
+
+phase_cutover() {
+  confirm "Cutover launches each server for real from its latest copy. Stop writes on the sources first."
+  local job; job="$(awsc mgn start-cutover --source-server-ids $(ids) --query job.jobID --output text)"
+  wait_until "the cutover launch" 90 30 job_done "$job"
+  confirm "Servers are running in AWS. Finalize (stops replication from the sources)?"
+  local i; for i in $(ids); do awsc mgn finalize-cutover --source-server-id "$i" >/dev/null; done
+  wait_until "finalize" 30 30 all_in CUTOVER
+}
+
+phase_finalize() {
+  local i; for i in $(ids); do awsc mgn mark-as-archived --source-server-id "$i" >/dev/null; done
+  if known "role:$INSTALL_ROLE"; then
+    awsc iam detach-role-policy --role-name "$INSTALL_ROLE" --policy-arn arn:aws:iam::aws:policy/AWSApplicationMigrationAgentInstallationPolicy
+    awsc iam delete-role --role-name "$INSTALL_ROLE"; note "deleted role $INSTALL_ROLE"
+  fi
+  local b; b="$(sed -n 's/^bucket://p' "$STATE" | tail -1)"
+  [ -z "$b" ] || { awsc s3 rb "s3://$b" --force >/dev/null; note "deleted bucket $b"; }
+  note "Bring the new servers under OpenTofu with MOP-AWS-ADOPT, then uninstall the agent from the sources."
+}
+
+phase_cleanup_trial() {
+  confirm "TRIAL ONLY: delete the network this project built. Terminate the migrated servers first (they aren't in its state)."
+  # shellcheck disable=SC2046
+  "$TF" destroy -input=false -auto-approve $(cat handoff/exclude.args)
+}
+
+main "$@"
