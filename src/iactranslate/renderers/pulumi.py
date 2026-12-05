@@ -655,10 +655,9 @@ def _gcp_main(plan: MigrationPlan, target: Target) -> str:
             ")",
         ]
 
-    # A service account per tier with no roles, as Terraform's default identity
-    # (ADR 0057). Without one, Google's agent on the machine has no credentials
-    # (ADR 0098).
-    lines += ["", "# --- Service accounts (one per tier, no roles) ----------------------------"]
+    # A service account per tier, as Terraform's (ADR 0057, 0098). It may write its
+    # own logs and metrics, which Google's agents need, and nothing else (ADR 0120).
+    lines += ["", "# --- Service accounts (one per tier, own logs and metrics only) -----------"]
     for tier in sorted({c.tier.value for c in plan.compute}):
         lines += [
             f"sa_{tier} = gcp.serviceaccount.Account(",
@@ -668,6 +667,14 @@ def _gcp_main(plan: MigrationPlan, target: Target) -> str:
             "    project=project,",
             ")",
         ]
+        for short, role in (("logs", "roles/logging.logWriter"), ("metrics", "roles/monitoring.metricWriter")):
+            lines += [
+                "gcp.projects.IAMMember(",
+                f"    {_py_str(_gname(tier + '-' + short))},",
+                f"    project=project, role={_py_str(role)},",
+                f'    member=sa_{tier}.email.apply(lambda e: f"serviceAccount:{{e}}"),',
+                ")",
+            ]
 
     public_vms = public_instances(plan)
     for c in plan.compute:

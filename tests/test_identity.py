@@ -5,6 +5,8 @@ customer wrote by hand was the security-sensitive part. The tests that matter
 here are the ones asserting what is *not* generated: a migration tool that
 guesses permissions is a migration tool that creates the breach.
 """
+import re
+
 import pytest
 
 from iactranslate.agents import build_migration_plan
@@ -145,3 +147,41 @@ def test_the_readme_states_that_permissions_are_the_operators_job(vms):
     files, _ = _files(vms, "aws")
     assert "no permissions attached" in files["README.md"]
     assert "Attach your policies" in files["README.md"]
+
+
+# --- Google: own logs and metrics only (KI-140, ADR 0120) --------------------
+
+TELEMETRY = {"roles/logging.logWriter", "roles/monitoring.metricWriter"}
+
+
+def test_google_accounts_may_write_their_own_logs_and_metrics_only(vms):
+    """Without these Google's guest agent fails with "logging.logEntries.create
+    denied" (KI-140). Nothing else is granted: still no access to data."""
+    files, plan = _files(vms, "gcp")
+    code = "\n".join(
+        line for line in files["identity.tf"].splitlines() if not line.lstrip().startswith("#")
+    )
+    for tier in {c.tier.value for c in plan.compute}:
+        assert f'resource "google_project_iam_member" "{tier}_telemetry"' in code
+        assert f"google_service_account.{tier}.email" in code
+    assert set(re.findall(r'"(roles/[^"]+)"', code)) == TELEMETRY
+    assert code.count('resource "google_project_iam_member"') == len({c.tier.value for c in plan.compute})
+    assert "own logs and metrics" in files["README.md"]
+
+
+def test_pulumi_google_accounts_get_the_same_two_roles(vms):
+    from iactranslate.renderers import render
+    target = get_target("gcp")
+    plan = build_migration_plan(vms, "identity-test", target)
+    files = render("pulumi", plan, target)
+    main = files["__main__.py"]
+    tiers = {c.tier.value for c in plan.compute}
+    assert main.count("gcp.projects.IAMMember(") == 2 * len(tiers)
+    assert set(re.findall(r'role="(roles/[^"]+)"', main)) == TELEMETRY
+    compile(main, "__main__.py", "exec")
+
+
+def test_other_clouds_still_attach_nothing(vms):
+    for cloud in ("aws", "azure"):
+        files, _ = _files(vms, cloud)
+        assert "own logs and metrics" not in files["README.md"]

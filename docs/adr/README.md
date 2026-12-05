@@ -127,5 +127,6 @@ Format: [Michael Nygard's ADR template](https://cognitect.com/blog/2011/11/15/do
 | [0117](0117-google-migrate-to-vms-proven.md) | Google Migrate to VMs hand-off run for real up to a test clone: body accepted as written, migration agent granted use of the planned service accounts, Amazon Linux 2023 unsupported | Accepted |
 | [0118](0118-load-balancers-and-data-disks-after-a-mover.md) | After a server mover: Azure servers join their load balancer pool at cutover, Google servers are adopted so the load balancer is built around them, planned data disks left out | Accepted |
 | [0119](0119-google-migrate-to-vms-cutover-proven.md) | Google Migrate to VMs run for real through cutover: Linux and Windows moved, load balancer built around the migrated servers, data disk copied with no empty duplicate; servers can't write logs (KI-140) | Accepted |
+| [0120](0120-google-service-accounts-write-their-own-telemetry.md) | Google service accounts may write their own logs and metrics (logWriter, metricWriter) and nothing else; a narrow exception to ADR 0057 | Accepted |
 
 See also the [Architecture & Design](../architecture.md) overview.

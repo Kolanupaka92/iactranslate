@@ -112,6 +112,12 @@ def notes(cloud: str, mode: IdentityMode) -> List[str]:
         "broad, which is this tool creating the breach. Attach your policies to "
         "these roles before the workloads need them.",
     ]
+    if cloud == "gcp":
+        out.append(
+            "On Google each service account may write its own logs and metrics "
+            "(`roles/logging.logWriter`, `roles/monitoring.metricWriter`), which "
+            "Google's agents on the machine need. That is all: no access to data."
+        )
     if mode is IdentityMode.SSM and cloud == "aws":
         out.append(
             "Session Manager access is attached, so instances are reachable "
