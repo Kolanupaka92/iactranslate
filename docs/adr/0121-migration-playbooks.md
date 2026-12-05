@@ -58,9 +58,44 @@ Every target also has `cleanup-trial`, run only when named.
   - The AWS secret key appeared in no command line, only in the request body sent to Google.
   - A second run skipped the finished phases and kept the region setting.
 
+### Run for real on Google, 4 Dec 2026
+
+The same three AWS servers as ADR 0119 (two Ubuntu web servers, one with a 2 GB data disk, and
+Windows Server 2022). One command, after `gcloud` and `aws` sign-ins:
+
+```bash
+handoff/playbook.sh --yes --aws-region us-east-2 --aws-profile iactranslate
+```
+
+Every phase ran unattended in 56 minutes:
+
+| Phase | Started | Took |
+|---|---|---|
+| preflight, network | 20:01 | 1 minute: 17 resources, the telemetry bindings of ADR 0120 included |
+| prepare | 20:01 | seconds |
+| source | 20:01 | 5 minutes: servers tagged, limited user and key made, source Active |
+| replicate | 20:07 | 19 minutes |
+| test | 20:25 | 4 minutes: three clones checked, then deleted |
+| cutover | 20:30 | 22 minutes |
+| adopt | 20:52 | 2 minutes: 3 added, 3 changed in place, nothing replaced |
+| finalize | 20:54 | 2 minutes: migrations closed, source deleted, AWS user and key deleted |
+
+Afterwards:
+
+- The load balancer answered 30 requests out of 30, 15 from each web server.
+- `/data` on `cut-web-01` mounted from the copied disk. No empty planned disk was created.
+- Windows activated. Its serial log had no "logEntries.create denied", so KI-140 is fixed on a
+  real server.
+- A plan afterwards showed no changes. `--list` showed every phase done.
+
+One fix came out of the run, before any phase started. OpenTofu's Google provider found no
+credentials without a second, application-default sign-in. The playbook now passes it a fresh
+token from your `gcloud` sign-in on every call, so one sign-in is enough and a run longer than an
+hour doesn't fail.
+
 ## Consequences
 
-- Not run on a real cloud yet. The Google steps are the ones run by hand in ADR 0119.
+- The Google playbook is proven for an AWS source, cleanup-trial aside.
 - These calls are written from the APIs' documentation and have never been made:
   - Azure: `testFailover`, `testFailoverCleanup`, `unplannedFailover`, `failoverCommit` and
     `remove`.

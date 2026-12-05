@@ -13,7 +13,7 @@ in [Known issues](known-issues.md) by the error text.
 
 | MOP | Cloud | Tool | Run for real |
 |---|---|---|---|
-| [Playbooks](#migration-playbooks--the-whole-move-after-one-sign-in) | AWS, Azure, Google | `handoff/playbook.sh`: a server mover end to end | No; Google tested with fake tools (ADR 0121) |
+| [Playbooks](#migration-playbooks--the-whole-move-after-one-sign-in) | AWS, Azure, Google | `handoff/playbook.sh`: a server mover end to end | Google from AWS, 4 Dec 2026 (ADR 0121); Azure and AWS not yet |
 | [MOP-AWS-TF](#mop-aws-tf--aws-with-terraform) | AWS | Terraform / OpenTofu | Yes, 26 Nov 2026 (ADR 0095) |
 | [MOP-AWS-CFN](#mop-aws-cfn--aws-with-cloudformation) | AWS | CloudFormation | Yes, 27 Nov 2026 (ADR 0096) |
 | [MOP-AWS-CDK](#mop-aws-cdk--aws-with-cdk) | AWS | CDK (Python) | Yes, 27 Nov 2026 (ADR 0096) |
@@ -81,8 +81,8 @@ stopped when run again.
   `--source existing --source-id <id>`.
 - **AWS:** Windows sources, and MGN's service roles on a new account (KI-121).
 
-**Run for real:** no. The Google phases up to replication were tested against fake cloud tools
-(ADR 0121).
+**Run for real:** Google, with an AWS source, every phase but cleanup-trial, 4 Dec 2026, in 56 minutes
+(ADR 0121). Azure and AWS: not yet.
 
 ---
 

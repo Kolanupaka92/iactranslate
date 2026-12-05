@@ -10,6 +10,11 @@ SETTINGS='  --source aws|existing      where the servers are (default aws). Azur
   --skip-test yes            go from replication straight to cutover'
 
 API=https://vmmigration.googleapis.com/v1
+# OpenTofu's Google provider uses your gcloud sign-in, with a fresh token per call: one sign-in, and no
+# separate `gcloud auth application-default login` (a token lasts an hour; a migration takes longer).
+TF_BIN="$TF"
+tfg() { GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" "$TF_BIN" "$@"; }
+TF=tfg
 gproject() {
   if [ -f outputs.json ]; then py 'd["network_id"]["value"].split("/")[1]' < outputs.json
   else sed -n 's/^gcp_project *= *"\(.*\)"/\1/p' terraform.tfvars; fi
@@ -153,7 +158,7 @@ phase_cutover() {
 }
 
 phase_adopt() {
-  handoff/gcp-adopt-migrated.sh
+  GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" TF="$TF_BIN" handoff/gcp-adopt-migrated.sh
   confirm "Apply the plan above (servers changed in place, load balancers built)?"
   "$TF" apply -input=false adopt.tfplan; rm -f adopt.tfplan
 }

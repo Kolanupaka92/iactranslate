@@ -381,7 +381,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** the serial log of a server repeats `Cloud Logging Client Error: rpc error: code = PermissionDenied desc = Permission 'logging.logEntries.create' denied`, from Google's guest agent. Nothing from the server reaches Cloud Logging.
 - **Cause:** each tier's service account is created with no roles, by design (identity.tf), so it lacks `roles/logging.logWriter` and `roles/monitoring.metricWriter`, which Google recommends for every VM's account. This applies to all generated Google servers, not only migrated ones.
 - **Fix:** each tier's account is now granted those two roles, and nothing else, in Terraform (`google_project_iam_member.<tier>_telemetry`) and Pulumi. They don't depend on a machine, so the network apply of a hand-off creates them too. For a project generated before, regenerate it or run `gcloud projects add-iam-policy-binding <project> --member serviceAccount:<tier>@<project>.iam.gserviceaccount.com --role roles/logging.logWriter`, and the same for `roles/monitoring.metricWriter`.
-- **Status:** Fixed (ADR 0120). The bindings were created and removed on Google, 4 Dec 2026; no server was run with them. Found 4 Dec 2026 on a real run (ADR 0119).
+- **Status:** Fixed (ADR 0120). Run for real 4 Dec 2026 (ADR 0121): a migrated Windows server's serial log had no "denied" errors. Found 4 Dec 2026 on a real run (ADR 0119).
 
 ## Azure
 
