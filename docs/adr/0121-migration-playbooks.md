@@ -96,12 +96,43 @@ credentials without a second, application-default sign-in. The playbook now pass
 token from your `gcloud` sign-in on every call, so one sign-in is enough and a run longer than an
 hour doesn't fail.
 
+### Run for real on AWS, 4 Dec 2026, up to replication
+
+Two Ubuntu 22.04 servers on Google Compute Engine stood in for an on-premises estate, one with a
+2 GB data disk, reached over ssh. The AWS project is on the Free plan, so the run stopped at
+replication: MGN's test and cutover launches need a Paid plan (KI-123).
+
+```bash
+handoff/playbook.sh --yes --profile iactranslate --hosts hosts preflight network mgn-setup import agents replicate
+```
+
+| Phase | Took | Result |
+|---|---|---|
+| network | 3 minutes | 17 resources, no servers; hand-off written |
+| mgn-setup | 1 minute | six service roles and the replication template made, MGN answering (KI-121) |
+| import | 15 seconds | both servers imported with the planned type, subnet and security group |
+| agents | 35 minutes | agent installed over ssh on each; each joined its imported server, data disk included |
+| replicate | 22 minutes | both `READY_FOR_TEST`, replicating continuously |
+
+Three things broke, and are fixed, each with a fake-tools test that fails on the old playbook:
+
+- OpenTofu found no credentials: an `aws login` session isn't one it can read. The playbook now
+  gives it short-lived keys from the CLI on every call, in a subshell's environment only.
+- `mgn-setup` stopped at KI-121, as the hand run did. It now makes MGN's six service roles itself,
+  then the replication template, and only then waits for MGN, which doesn't answer before it.
+- The import wait never ended: `start-import` answers with `importTask`, not `import`, so the
+  playbook waited on an empty ID. Fixed.
+
+Cleanup found KI-141: `cleanup-trial` before `finalize` leaves MGN's pieces behind. They were
+removed by hand, then `cleanup-trial` destroyed the network (21 resources).
+
 ## Consequences
 
 - The Google playbook is proven for an AWS source, cleanup-trial included.
 - These calls are written from the APIs' documentation and have never been made:
   - Azure: `testFailover`, `testFailoverCleanup`, `unplannedFailover`, `failoverCommit` and
     `remove`.
-  - AWS: the steps after the import (agents over ssh, test, cutover, finalize).
+  - AWS: test, cutover and finalize (they need a Paid plan, KI-123). Agents over ssh and
+    replication are proven.
 - Adoption into OpenTofu after cutover is automatic on Google only. AWS points to MOP-AWS-ADOPT.
   Azure servers stay outside the state.

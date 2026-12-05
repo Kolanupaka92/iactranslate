@@ -13,7 +13,7 @@ in [Known issues](known-issues.md) by the error text.
 
 | MOP | Cloud | Tool | Run for real |
 |---|---|---|---|
-| [Playbooks](#migration-playbooks--the-whole-move-after-one-sign-in) | AWS, Azure, Google | `handoff/playbook.sh`: a server mover end to end | Google from AWS, 4 Dec 2026 (ADR 0121); Azure and AWS not yet |
+| [Playbooks](#migration-playbooks--the-whole-move-after-one-sign-in) | AWS, Azure, Google | `handoff/playbook.sh`: a server mover end to end | Google from AWS, 4 Dec 2026, every phase; AWS up to replication, 4 Dec 2026 (ADR 0121); Azure not yet |
 | [MOP-AWS-TF](#mop-aws-tf--aws-with-terraform) | AWS | Terraform / OpenTofu | Yes, 26 Nov 2026 (ADR 0095) |
 | [MOP-AWS-CFN](#mop-aws-cfn--aws-with-cloudformation) | AWS | CloudFormation | Yes, 27 Nov 2026 (ADR 0096) |
 | [MOP-AWS-CDK](#mop-aws-cdk--aws-with-cdk) | AWS | CDK (Python) | Yes, 27 Nov 2026 (ADR 0096) |
