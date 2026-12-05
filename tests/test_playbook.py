@@ -133,3 +133,56 @@ def test_changes_wait_for_a_yes(tmp_path):
                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert run.returncode != 0 and "Needs a yes" in run.stderr
     assert "tofu apply" not in (log / "argv").read_text()
+
+
+AWS_FAKE = r'''echo "aws $*" >> "$LOG/argv"
+s="$*"
+case "$s" in
+  *"configure export-credentials"*) echo "export AWS_ACCESS_KEY_ID=AKIAFAKE" ;;
+  *"sts get-caller-identity"*Account*) echo 111122223333 ;;
+  *"sts get-caller-identity"*) echo arn:aws:iam::111122223333:user/me ;;
+  *"freetier"*) echo PAID ;;
+  *"mgn initialize-service"*) ;;
+  *"mgn list-waves"*|*"describe-replication-configuration-templates"*)
+    [ -f "$LOG/template" ] || { echo "UninitializedAccountException" >&2; exit 254; }
+    echo '{"items":[{}]}' ;;
+  *"create-replication-configuration-template"*) touch "$LOG/template" ;;
+  *"iam get-role"*|*"head-bucket"*) exit 254 ;;
+  *"iam get-instance-profile"*"length("*) echo 0 ;;
+  *"iam get-instance-profile"*) exit 254 ;;
+  *"start-import"*"--query importTask.importID"*) echo import-1 ;;
+  *"start-import"*) echo None ;;
+  *"list-imports"*import-1*) echo SUCCEEDED ;;
+  *"list-imports"*) echo None ;;
+  *"describe-source-servers"*) "$PY" -c 'import json,sys; print(json.dumps({"items": [
+      {"sourceServerID": "s-" + n, "userProvidedID": n} for n in sys.argv[1:]]}))' $NAMES ;;
+esac'''
+TOFU_FAKE = r'''echo "tofu $* key=${AWS_ACCESS_KEY_ID:-none}" >> "$LOG/argv"
+case "$1" in output) cat "$OUTPUTS" ;; show) echo "Plan: 13 to add" ;; esac'''
+
+
+def test_aws_playbook_sets_up_mgn_and_imports_with_one_sign_in(tmp_path):
+    project = _project(tmp_path, "aws")
+    assert main(["handoff", str(project)]) == 0
+    graph = json.loads((project / "graph.json").read_text())
+    names = [n["name"] for n in graph["nodes"] if n["kind"] == "instance"]
+    env, log = _fake_env(tmp_path, project, names)
+    for name, body in (("aws", AWS_FAKE), ("tofu", TOFU_FAKE)):
+        (tmp_path / "bin" / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
+    hosts = tmp_path / "hosts"
+    hosts.write_text("".join(f"{n} 192.0.2.1 ubuntu\n" for n in names))
+    run = subprocess.run([str(project / "handoff" / "playbook.sh"), "--yes", "--hosts", str(hosts),
+                          "preflight", "network", "mgn-setup", "import"],
+                         env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert run.returncode == 0, run.stdout + run.stderr
+    argv = (log / "argv").read_text()
+    # OpenTofu gets keys from the CLI sign-in in its environment, whatever kind of sign-in it is.
+    assert all("key=AKIAFAKE" in line for line in argv.splitlines() if line.startswith("tofu "))
+    # MGN's service roles are made when it isn't initialized (KI-121), and the template comes before
+    # waiting for MGN to answer.
+    for role in ("ReplicationServerRole", "ConversionServerRole", "LaunchInstanceWithSsmRole",
+                 "LaunchInstanceWithDrsRole", "MGHRole", "AgentRole"):
+        assert f"create-role --path /service-role/ --role-name AWSApplicationMigration{role}" in argv
+    assert "create-replication-configuration-template" in argv
+    # The import is followed by its own ID.
+    assert "list-imports --filters {\"importIDs\":[\"import-1\"]}" in argv

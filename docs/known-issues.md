@@ -238,6 +238,7 @@ MOP ([Deploying](deploying.md)) links here by ID.
 - **Symptom:** the first `aws mgn initialize-service` fails with "Failed to create SLR or instance profiles". Later runs succeed, but every other call still returns `UninitializedAccountException`.
 - **Cause:** MGN needs its service roles and a replication template. The CLI made the service-linked role and empty instance profiles, not the roles; the console normally makes the template.
 - **Fix:** create the roles (MOP-AWS-MGN step 1), then `aws mgn create-replication-configuration-template`. After the template exists, MGN answers.
+- **In the playbook:** `handoff/playbook.sh` (ADR 0121) makes the six roles and the template itself in its `mgn-setup` phase, template first. Run for real 4 Dec 2026.
 - **Status:** Workaround (how MGN is set up). Seen 30 Nov 2026.
 
 ### KI-122

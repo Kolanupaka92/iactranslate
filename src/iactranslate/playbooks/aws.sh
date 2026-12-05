@@ -10,6 +10,11 @@ SETTINGS='  --profile <name>        AWS profile for the target account (default:
   --skip-test yes         go from replication straight to cutover'
 
 awsc() { local p; p="$(opt profile)"; aws ${p:+--profile "$p"} --region "$REGION" "$@"; }
+# OpenTofu can't read every kind of CLI sign-in (an `aws login` session, for one), so each call gets
+# short-lived keys from the CLI, in a subshell's environment only: never on a command line or on disk.
+TF_BIN="$TF"
+tfa() { ( eval "$(awsc configure export-credentials --format env)" && "$TF_BIN" "$@" ); }
+TF=tfa
 ACCOUNT() { awsc sts get-caller-identity --query Account --output text; }
 BUCKET() { printf 'iactranslate-mgn-%s-%s' "$(ACCOUNT)" "$REGION"; }
 INSTALL_ROLE=iactranslate-mgn-agent-install
@@ -45,11 +50,46 @@ phase_preflight() {
   fi
 }
 
+# MGN's service roles, as its console makes them. `initialize-service` alone leaves them out (KI-121).
+mgn_roles() {
+  local ec2='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+  local mgn='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"mgn.amazonaws.com"},"Action":["sts:AssumeRole","sts:SetSourceIdentity"]}]}'
+  local agent='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"mgn.amazonaws.com"},"Action":["sts:AssumeRole","sts:SetSourceIdentity"],"Condition":{"StringLike":{"sts:SourceIdentity":"s-*"}}}]}'
+  local r trust pols p name
+  while IFS='|' read -r r trust pols; do
+    name="AWSApplicationMigration$r"
+    if ! awsc iam get-role --role-name "$name" >/dev/null 2>&1; then
+      awsc iam create-role --path /service-role/ --role-name "$name" --assume-role-policy-document "${!trust}" >/dev/null
+      note "created role $name"
+    fi
+    for p in $pols; do awsc iam attach-role-policy --role-name "$name" --policy-arn "arn:aws:iam::aws:policy/$p"; done
+    if [ "$trust" = ec2 ]; then
+      awsc iam get-instance-profile --instance-profile-name "$name" >/dev/null 2>&1 \
+        || awsc iam create-instance-profile --path /service-role/ --instance-profile-name "$name" >/dev/null
+      [ "$(awsc iam get-instance-profile --instance-profile-name "$name" --query 'length(InstanceProfile.Roles)' --output text)" != 0 ] \
+        || awsc iam add-role-to-instance-profile --instance-profile-name "$name" --role-name "$name"
+    fi
+  done <<'EOF'
+ReplicationServerRole|ec2|service-role/AWSApplicationMigrationReplicationServerPolicy
+ConversionServerRole|ec2|service-role/AWSApplicationMigrationConversionServerPolicy
+LaunchInstanceWithSsmRole|ec2|AmazonSSMManagedInstanceCore
+LaunchInstanceWithDrsRole|ec2|AmazonSSMManagedInstanceCore service-role/AWSElasticDisasterRecoveryEc2InstancePolicy
+MGHRole|mgn|service-role/AWSApplicationMigrationMGHAccess
+AgentRole|agent|service-role/AWSApplicationMigrationAgentPolicy_v2
+EOF
+}
+
 phase_mgn_setup() {
   awsc mgn initialize-service >/dev/null 2>&1 || true
-  awsc mgn list-waves >/dev/null 2>&1 \
-    || die "MGN is not initialized here. Create its service roles as MOP-AWS-MGN step 1 (KI-121), then run again."
-  if [ "$(awsc mgn describe-replication-configuration-templates --output json | py 'len(d["items"])')" = 0 ]; then
+  if ! awsc mgn list-waves >/dev/null 2>&1; then
+    mgn_roles; sleep 10
+    awsc mgn initialize-service >/dev/null 2>&1 || true
+  fi
+  # MGN answers "Account not initialized" until a replication template exists (KI-121), so this comes
+  # before waiting for it.
+  local t n=0; t="$(awsc mgn describe-replication-configuration-templates --output json 2>/dev/null)" \
+    && n="$(py 'len(d["items"])' <<<"$t")"
+  if [ "$n" = 0 ]; then
     local subnet; subnet="$(opt staging-subnet "$(py '[v for k,v in sorted(d["subnet_ids"]["value"].items()) if "public" in k][0]' < outputs.json)")"
     awsc mgn create-replication-configuration-template --staging-area-subnet-id "$subnet" \
       --associate-default-security-group --replication-servers-security-groups-ids '[]' \
@@ -58,6 +98,8 @@ phase_mgn_setup() {
       --data-plane-routing PUBLIC_IP --create-public-ip --staging-area-tags '{"MigratedBy":"iactranslate"}' >/dev/null
     note "replication template created, staging in $subnet"
   fi
+  ready() { awsc mgn list-waves >/dev/null 2>&1; }
+  wait_until "MGN to initialize" 5 15 ready
 }
 
 phase_import() {
@@ -71,7 +113,7 @@ phase_import() {
   fi
   awsc s3 cp handoff/mgn-import.csv "s3://$b/mgn-import.csv" >/dev/null
   local id; id="$(awsc mgn start-import --s3-bucket-source "s3Bucket=$b,s3Key=mgn-import.csv,s3BucketOwner=$(ACCOUNT)" \
-    --query import.importID --output text)"
+    --query importTask.importID --output text)"
   imported() { local s; s="$(awsc mgn list-imports --filters "{\"importIDs\":[\"$id\"]}" --query 'items[0].status' --output text)"
     [ "$s" != FAILED ] || { awsc mgn list-import-errors --import-id "$id" --output table; die "the import failed (KI-120)"; }
     [ "$s" = SUCCEEDED ]; }
